@@ -1,27 +1,27 @@
 import { supabaseAdmin } from "./supabase";
 
 /**
- * Marks every key whose `expires_at` is in the past as `expired`. This is
- * what fixes "les clés de 24h n'expirent jamais" — the dashboard was
- * trusting the `status` column, which was only updated on validate hits.
+ * Deletes every key whose `expires_at` is in the past, freeing Supabase
+ * storage. Unused keys (no expires_at), lifetime and admin keys are never
+ * touched — only keys whose time has actually run out.
  *
- * Safe to call on every dashboard load and from the Vercel cron.
+ * Called on dashboard load, on every new key the key system mints, and
+ * whenever an expired key is validated, so cleanup happens even without
+ * the dashboard open.
  */
-export async function sweepExpiredKeys(): Promise<{ expired: number }> {
+export async function sweepExpiredKeys(): Promise<{ deleted: number }> {
   const sb = supabaseAdmin();
   const nowIso = new Date().toISOString();
 
   const { data, error } = await sb
     .from("keys")
-    .update({ status: "expired" })
+    .delete()
     .lt("expires_at", nowIso)
     .not("expires_at", "is", null)
-    .neq("status", "expired")
-    .is("disabled_at", null)
     .select("id");
 
-  if (error) return { expired: 0 };
-  return { expired: Array.isArray(data) ? data.length : 0 };
+  if (error) return { deleted: 0 };
+  return { deleted: Array.isArray(data) ? data.length : 0 };
 }
 
 /**

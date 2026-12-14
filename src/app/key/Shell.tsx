@@ -4,35 +4,35 @@ import { KeyIntro } from "./KeyIntro";
 
 const DISCORD_INVITE =
   process.env.NEXT_PUBLIC_DISCORD_INVITE || "https://discord.gg/teh6H7q3v6";
-const LOGO = "https://i.postimg.cc/0jpcGFjZ/image.png";
+const LOGO = "https://i.postimg.cc/RVqqZZvX/astraxbg.png";
 
 export function Shell({
-  stepLabel,
+  intro = false,
   children,
 }: {
-  stepLabel: string;
+  intro?: boolean;
   children: ReactNode;
 }) {
   return (
     <div className={styles.wrap}>
-      <KeyIntro />
-      <div className={styles.frame}>
-        <div className={styles.header}>
-          <img src={LOGO} alt="Darkson" className={styles.logo} />
-          <div className={styles.brandCol}>
-            <div className={styles.brand}>DARKSON</div>
-            <div className={styles.sub}>Personal workspace</div>
-          </div>
-          <div className={styles.chip}>{stepLabel}</div>
+      {intro ? <KeyIntro /> : null}
+      <div className={`${styles.column} ${styles.reveal}`}>
+        <div className={styles.head}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={LOGO} alt="Astra X" className={styles.mark} />
+          <span className={styles.wordmark}>
+            astra&nbsp;<b>x</b>
+          </span>
         </div>
 
-        <div className={styles.body}>{children}</div>
+        {children}
 
         <div className={styles.foot}>
-          Need help ?{" "}
+          Stuck?{" "}
           <a href={DISCORD_INVITE} target="_blank" rel="noopener noreferrer">
-            join the Discord server.
+            join the Discord
           </a>
+          .
         </div>
       </div>
     </div>

@@ -1,10 +1,25 @@
 import crypto from "node:crypto";
 
-export const KEY_PREFIX = "DARKSON";
+export const KEY_PREFIX = "ASTRAX";
 
-export type DurationType = "1d" | "3d" | "7d" | "14d" | "30d" | "lifetime";
+export type DurationType =
+  | "1d"
+  | "3d"
+  | "7d"
+  | "14d"
+  | "30d"
+  | "lifetime"
+  | "admin";
 
-export const DURATIONS: DurationType[] = ["1d", "3d", "7d", "14d", "30d", "lifetime"];
+export const DURATIONS: DurationType[] = [
+  "1d",
+  "3d",
+  "7d",
+  "14d",
+  "30d",
+  "lifetime",
+  "admin",
+];
 
 export function durationToSeconds(type: string | null | undefined): number | null {
   switch (type) {
@@ -20,31 +35,46 @@ export function durationToSeconds(type: string | null | undefined): number | nul
       return 30 * 86_400;
     case "lifetime":
       return null;
+    case "admin":
+      return null;
     default:
       return null;
   }
 }
 
-function segment(): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+function segment(alphabet: string, n: number): string {
   let out = "";
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < n; i++) {
     out += alphabet[crypto.randomInt(0, alphabet.length)];
   }
   return out;
 }
 
-export function generateKey(prefix: string = KEY_PREFIX): string {
-  const head = String(prefix || KEY_PREFIX)
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "")
-    .slice(0, 16) || KEY_PREFIX;
+const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const LOWER = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-  return `${head}-${segment()}-${segment()}-${segment()}`;
+export function generateKey(prefix: string = KEY_PREFIX): string {
+  const head =
+    String(prefix || KEY_PREFIX)
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 16) || KEY_PREFIX;
+
+  return `${head}-${segment(UPPER, 4)}-${segment(UPPER, 4)}-${segment(UPPER, 4)}`;
 }
 
-// Compute effective status from DB fields (so dashboard never shows a
-// 24h key as "active" after it has rotted — fixes the main complaint).
+// Admin keys are a single lowercase word, e.g. astraxadmin9k3m — easy to
+// type, never expires, bound to HWID on first use like any other key.
+export function generateAdminKey(): string {
+  return `astraxadmin${segment(LOWER, 4)}`;
+}
+
+export function generateForDuration(duration: DurationType): string {
+  return duration === "admin" ? generateAdminKey() : generateKey();
+}
+
+// Status is derived from the DB fields, so a rotten key is never shown as
+// "active" after it has expired.
 export function effectiveStatus(k: {
   status: string | null;
   expires_at: string | null;

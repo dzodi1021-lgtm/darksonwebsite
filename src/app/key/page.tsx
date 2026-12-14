@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/libs/supabase";
 import { verifyWorkinkToken } from "@/libs/workink";
 import { generateKey } from "@/libs/keys";
+import { sweepExpiredKeys } from "@/libs/sweep";
+import { recordKeyGen } from "@/libs/stats";
 import { getClientIp, sameSourceIp, sha256Hex } from "@/libs/ip";
 import type { NextRequest } from "next/server";
 import { Shell } from "./Shell";
@@ -56,6 +58,14 @@ async function dropFlow(ipHash: string) {
   await sb.from("key_flows").delete().eq("ip_hash", ipHash);
 }
 
+function blocked() {
+  return (
+    <Shell>
+      <BypassScreen />
+    </Shell>
+  );
+}
+
 export default async function KeyPage({
   searchParams,
 }: {
@@ -64,9 +74,7 @@ export default async function KeyPage({
   const sp = await searchParams;
   const h = await headers();
 
-  // Reconstruct a Request-ish object so helpers below can read headers
-  // regardless of runtime shape.
-  const headerCarrier: Pick<NextRequest, "headers"> = {
+  const headerCarrier = {
     headers: {
       get: (name: string) => h.get(name),
     } as unknown as NextRequest["headers"],
@@ -83,120 +91,65 @@ export default async function KeyPage({
 
   const token = pickToken(sp);
 
-  // -------- STEP 0 ----------
+  // -------- STEP 0 --------
   if (step === 0) {
     return (
-      <Shell stepLabel="Step 0 / 2">
+      <Shell intro>
         <StepScreen
-          title="Get Key"
-          subtitle="Verify once with work.ink, then grab your key. Everything is HWID-locked so you only need to do this per machine."
-          progressPct={0}
-          progressLabel="Step 0 / 2"
-          showSteps
-          button={{ href: "/key/goto-step1", text: "Get my key" }}
-          statusRight={
-            <>
-              <div>
-                <span>Protection</span>
-                <br />
-                <span className={""} style={{ color: "#f6c04b", fontSize: 11, letterSpacing: ".14em", textTransform: "uppercase" }}>Antibypass • Live</span>
-              </div>
-            </>
-          }
+          title="Get your key"
+          lede="One quick verification and your 24-hour key is ready. It locks to your device, so you only do this once per machine."
+          progress={0}
+          showGuide
+          button={{ href: "/key/goto-step1", text: "Get my key", accent: true }}
         />
       </Shell>
     );
   }
 
-  // -------- STEP 1 ----------
+  // -------- STEP 1 --------
   if (step === 1) {
     if (token) {
-      // Returning from workink step 1
       const checked = await verifyWorkinkToken({
         token,
         expectedLinkId: process.env.WORKINK_STEP1_LINK_ID,
         clientIp: ip,
         deleteToken: true,
       });
-
-      if (!checked.ok) {
-        return (
-          <Shell stepLabel="Blocked">
-            <BypassScreen />
-          </Shell>
-        );
-      }
-
-      // workink's byIp check is already inside verifyWorkinkToken, this
-      // double-checks against our own IP read.
+      if (!checked.ok) return blocked();
       if (checked.info?.byIp && !sameSourceIp(ip, String(checked.info.byIp))) {
-        return (
-          <Shell stepLabel="Blocked">
-            <BypassScreen />
-          </Shell>
-        );
+        return blocked();
       }
-
       await saveFlow(ipHash, 1);
-      // Redirect to the clean step=1 URL so refreshing doesn't re-consume
-      // the one-shot workink token.
       redirect("/key?step=1");
     }
 
     const flow = await getFlow(ipHash);
     if (!flow || flow.stage !== 1 || new Date(flow.expires_at) < new Date()) {
-      return (
-        <Shell stepLabel="Blocked">
-          <BypassScreen />
-        </Shell>
-      );
+      return blocked();
     }
 
     return (
-      <Shell stepLabel="Step 1 / 2">
+      <Shell>
         <StepScreen
-          title="Almost there"
-          subtitle="One more quick workink and your key is unlocked."
-          progressPct={50}
-          progressLabel="Step 1 / 2"
-          showSteps
-          button={{ href: "/key/goto-step2", text: "Continue (Step 2)" }}
-          statusRight={
-            <>
-              <div>
-                <span>Step 1</span>
-                <br />
-                <span style={{ color: "#f6c04b", fontSize: 11, letterSpacing: ".14em", textTransform: "uppercase" }}>Completed</span>
-              </div>
-              <div style={{ marginTop: 6 }}>
-                <span>Protection</span>
-                <br />
-                <span style={{ color: "#f6c04b", fontSize: 11, letterSpacing: ".14em", textTransform: "uppercase" }}>Antibypass • Live</span>
-              </div>
-            </>
-          }
+          title="Halfway there"
+          lede="One more quick verification and your key unlocks."
+          progress={1}
+          button={{
+            href: "/key/goto-step2",
+            text: "Continue",
+            accent: true,
+          }}
         />
       </Shell>
     );
   }
 
-  // -------- STEP 2 ----------
+  // -------- STEP 2 --------
   const flow = await getFlow(ipHash);
   if (!flow || flow.stage !== 1 || new Date(flow.expires_at) < new Date()) {
-    return (
-      <Shell stepLabel="Blocked">
-        <BypassScreen />
-      </Shell>
-    );
+    return blocked();
   }
-
-  if (!token) {
-    return (
-      <Shell stepLabel="Blocked">
-        <BypassScreen />
-      </Shell>
-    );
-  }
+  if (!token) return blocked();
 
   const checked = await verifyWorkinkToken({
     token,
@@ -204,23 +157,17 @@ export default async function KeyPage({
     clientIp: ip,
     deleteToken: true,
   });
-  if (!checked.ok) {
-    return (
-      <Shell stepLabel="Blocked">
-        <BypassScreen />
-      </Shell>
-    );
-  }
+  if (!checked.ok) return blocked();
   if (checked.info?.byIp && !sameSourceIp(ip, String(checked.info.byIp))) {
-    return (
-      <Shell stepLabel="Blocked">
-        <BypassScreen />
-      </Shell>
-    );
+    return blocked();
   }
 
-  // Generate a unique key with retries.
   const sb = supabaseAdmin();
+
+  // Opportunistic cleanup: trim expired keys whenever a new one is minted,
+  // so storage stays bounded even if the dashboard is never opened.
+  await sweepExpiredKeys();
+
   let finalKey = "";
   for (let i = 0; i < 10; i++) {
     const candidate = generateKey();
@@ -229,61 +176,29 @@ export default async function KeyPage({
       .select("id")
       .eq("key_value", candidate)
       .limit(1);
-    if (error) {
-      return (
-        <Shell stepLabel="Blocked">
-          <BypassScreen />
-        </Shell>
-      );
-    }
+    if (error) return blocked();
     if (!exists || exists.length === 0) {
       finalKey = candidate;
       break;
     }
   }
-  if (!finalKey) {
-    return (
-      <Shell stepLabel="Blocked">
-        <BypassScreen />
-      </Shell>
-    );
-  }
+  if (!finalKey) return blocked();
 
   const { error: insertErr } = await sb
     .from("keys")
-    .insert([{ key_value: finalKey, duration_type: "1d" }]);
-  if (insertErr) {
-    return (
-      <Shell stepLabel="Blocked">
-        <BypassScreen />
-      </Shell>
-    );
-  }
+    .insert([{ key_value: finalKey, duration_type: "1d", source: "system", hwid_lock: true }]);
+  if (insertErr) return blocked();
 
+  await recordKeyGen();
   await dropFlow(ipHash);
 
   return (
-    <Shell stepLabel="Step 2 / 2">
+    <Shell>
       <StepScreen
-        title="Key received"
-        subtitle="Your key is ready. Copy it and paste it into your Roblox UI."
-        progressPct={100}
-        progressLabel="Step 2 / 2"
+        title="You're in"
+        lede="Here's your key. Copy it and paste it into the script to unlock it."
+        progress={2}
         keyValue={finalKey}
-        statusRight={
-          <>
-            <div>
-              <span>Duration</span>
-              <br />
-              <span className={""} style={{ color: "#ebe6e7", fontSize: 11, letterSpacing: ".14em", textTransform: "uppercase" }}>24 hours</span>
-            </div>
-            <div style={{ marginTop: 6 }}>
-              <span>Binding</span>
-              <br />
-              <span style={{ color: "#f6c04b", fontSize: 11, letterSpacing: ".14em", textTransform: "uppercase" }}>HWID lock on first use</span>
-            </div>
-          </>
-        }
       />
     </Shell>
   );

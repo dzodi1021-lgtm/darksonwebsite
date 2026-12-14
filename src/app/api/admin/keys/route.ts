@@ -3,7 +3,7 @@ import { requireAdmin, unauthorized } from "@/libs/admin";
 import {
   DURATIONS,
   effectiveStatus,
-  generateKey,
+  generateForDuration,
   type DurationType,
 } from "@/libs/keys";
 import { sweepExpiredKeys } from "@/libs/sweep";
@@ -21,7 +21,7 @@ export async function GET(_req: NextRequest): Promise<NextResponse> {
   const { data, error } = await sb
     .from("keys")
     .select(
-      "id, key_value, status, duration_type, first_used_at, expires_at, hwid, roblox_username, roblox_user_id, disabled_at, created_at",
+      "id, key_value, status, duration_type, first_used_at, expires_at, hwid, hwid_lock, source, roblox_username, roblox_user_id, disabled_at, created_at",
     )
     .order("id", { ascending: false });
 
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const sb = await requireAdmin();
   if (!sb) return unauthorized();
 
-  let body: { duration_type?: string } = {};
+  let body: { duration_type?: string; hwid_lock?: boolean } = {};
   try {
     body = await req.json();
   } catch {
@@ -55,9 +55,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     ? (body.duration_type as DurationType)
     : "1d";
 
+  // Locked by default; only an explicit false opens the key up.
+  const hwid_lock = body.hwid_lock !== false;
+
   let key_value = "";
   for (let i = 0; i < 10; i++) {
-    const candidate = generateKey();
+    const candidate = generateForDuration(duration_type);
     const { data: exists, error: e2 } = await sb
       .from("keys")
       .select("id")
@@ -78,7 +81,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const { data, error } = await sb
     .from("keys")
-    .insert([{ key_value, duration_type }])
+    .insert([{ key_value, duration_type, hwid_lock, source: "admin" }])
     .select("*")
     .limit(1);
 

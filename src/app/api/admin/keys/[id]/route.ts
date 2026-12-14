@@ -56,12 +56,11 @@ export async function PATCH(
     patch.status = body.disabled ? "disabled" : "active";
   }
   if (body.reset_hwid === true) {
+    // Clear the device binding but keep the clock running — the key rebinds
+    // to whoever uses it next, within its remaining time.
     patch.hwid = null;
     patch.roblox_username = null;
     patch.roblox_user_id = null;
-    patch.first_used_at = null;
-    patch.expires_at = null;
-    patch.status = "unused";
   }
 
   if (Object.keys(patch).length === 0) {

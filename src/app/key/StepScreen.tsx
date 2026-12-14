@@ -1,115 +1,109 @@
-import type { ReactNode } from "react";
 import styles from "./key-ui.module.css";
 import { CopyKey } from "./CopyKey";
 
 interface Props {
   title: string;
-  subtitle?: string;
-  progressPct: number;
-  progressLabel: string;
-  button?: { href: string; text: string } | null;
+  lede?: string;
+  // 0 = not started, 1 = halfway, 2 = unlocked
+  progress: 0 | 1 | 2;
+  button?: { href: string; text: string; accent?: boolean } | null;
   keyValue?: string | null;
-  showSteps?: boolean;
-  statusRight?: ReactNode;
+  showGuide?: boolean;
+}
+
+function Segments({ progress }: { progress: 0 | 1 | 2 }) {
+  const state = (i: number) => {
+    if (progress > i) return styles.done;
+    if (progress === i) return styles.current;
+    return "";
+  };
+  return (
+    <div className={styles.steps}>
+      <div className={`${styles.seg} ${state(0)}`}>
+        <div className={styles.segFill} />
+      </div>
+      <div className={`${styles.seg} ${state(1)}`}>
+        <div className={styles.segFill} />
+      </div>
+      <div className={`${styles.seg} ${progress >= 2 ? styles.done : ""}`}>
+        <div className={styles.segFill} />
+      </div>
+    </div>
+  );
 }
 
 export function StepScreen({
   title,
-  subtitle,
-  progressPct,
-  progressLabel,
+  lede,
+  progress,
   button,
   keyValue,
-  showSteps,
-  statusRight,
+  showGuide,
 }: Props) {
   return (
-    <div className={styles.content}>
-      <div className={styles.main}>
-        <h1 className={styles.title}>{title}</h1>
-        {subtitle ? <p className={styles.desc}>{subtitle}</p> : null}
+    <div>
+      <h1 className={styles.title}>{title}</h1>
+      {lede ? <p className={styles.lede}>{lede}</p> : null}
 
-        {showSteps ? (
-          <div className={styles.steps}>
-            <div className={styles.step}>
-              <div className={styles.stepNum}>1</div>
-              <div className={styles.stepText}>
-                Hit the button. Once you press <b>Get my key</b> it&apos;ll take
-                you to work.ink.
-              </div>
-            </div>
-            <div className={styles.step}>
-              <div className={styles.stepNum}>2</div>
-              <div className={styles.stepText}>
-                Finish the work.ink and you get sent back to the Darkson key
-                system automatically.
-              </div>
-            </div>
-            <div className={styles.step}>
-              <div className={styles.stepNum}>3</div>
-              <div className={styles.stepText}>
-                Then do all the steps (there are 2) to get your key.
-              </div>
-            </div>
-          </div>
-        ) : null}
+      <Segments progress={progress} />
 
-        {button ? (
-          <div className={styles.cta}>
-            <a className={styles.btn} href={button.href}>
-              <span>{button.text}</span>
-              <span className={styles.arrow}>→</span>
-            </a>
-          </div>
-        ) : null}
+      {showGuide ? (
+        <ul className={styles.guide}>
+          <li>
+            <span className={styles.gi}>01</span>
+            <span>
+              Tap the button — it sends you to <b>work.ink</b> to verify.
+            </span>
+          </li>
+          <li>
+            <span className={styles.gi}>02</span>
+            <span>Finish it and you land back here automatically.</span>
+          </li>
+          <li>
+            <span className={styles.gi}>03</span>
+            <span>Two short steps and your key is ready.</span>
+          </li>
+        </ul>
+      ) : null}
 
-        {keyValue ? (
-          <div className={styles.keyBox}>
-            <div className={styles.keyLabel}>Your key</div>
-            <div className={styles.keyValue}>{keyValue}</div>
+      {button ? (
+        <a
+          className={`${styles.btn} ${button.accent ? styles.btnAccent : ""}`}
+          href={button.href}
+        >
+          {button.text}
+        </a>
+      ) : null}
+
+      {keyValue ? (
+        <div className={styles.keyCard}>
+          <div className={styles.keyTop}>
+            <span className={styles.keyTag}>Your key</span>
             <CopyKey value={keyValue} />
-            <div className={styles.hint}>
-              Copy &amp; paste it into your Roblox UI. It binds to your HWID on
-              first use.
-            </div>
           </div>
-        ) : null}
-      </div>
-
-      <div className={styles.side}>
-        <div className={styles.kicker}>Status</div>
-        <div className={styles.progressBox}>
-          <div className={styles.progressHead}>
-            <span>{progressLabel}</span>
-            <span>{progressPct}%</span>
-          </div>
-          <div className={styles.track}>
-            <div className={styles.fill} style={{ width: `${progressPct}%` }} />
-          </div>
+          <div className={styles.keyValue}>{keyValue}</div>
+          <p className={styles.note}>
+            Paste it into the script. It locks to your device the first time
+            you use it.
+          </p>
         </div>
-        {statusRight ? (
-          <div className={styles.statusList}>{statusRight}</div>
-        ) : null}
-      </div>
+      ) : null}
     </div>
   );
 }
 
 export function BypassScreen() {
   return (
-    <div className={styles.bypass}>
-      <div className={styles.dangerBar}>Protection • Access denied</div>
-      <h1 className={styles.bypassTitle}>Access denied</h1>
-      <p className={styles.bypassDesc}>
-        You failed your attempt to bypass the key system. Please restart from
-        the beginning.
+    <div className={styles.blocked}>
+      <span className={styles.blockedTag}>Verification failed</span>
+      <h1 className={styles.title}>Something didn&apos;t check out</h1>
+      <p className={styles.lede}>
+        We couldn&apos;t confirm you finished the steps on this device. Start
+        over and let each step load fully before moving on.
       </p>
-      <div className={styles.cta}>
-        <a className={styles.btn} href="/key?step=0">
-          <span>Restart key system</span>
-          <span className={styles.arrow}>→</span>
-        </a>
-      </div>
+      <a className={styles.btn} href="/key?step=0">
+        Start over
+      </a>
     </div>
   );
 }

@@ -15,15 +15,8 @@ interface ValidatePayload {
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
-  // Hard limit abusive callers (brute-force / spraying) — generous for real
-  // Roblox clients which validate once per launch.
   const ip = getClientIp(req);
-  const limit = await rateLimit({
-    bucket: "validate",
-    ip,
-    limit: 30,
-    windowSec: 60,
-  });
+  const limit = await rateLimit({ bucket: "validate", ip, limit: 30, windowSec: 60 });
   if (!limit.ok) {
     return NextResponse.json(
       { ok: false, message: "Too many requests" },
@@ -59,9 +52,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     .eq("key_value", key)
     .limit(1);
 
-  if (error) {
-    return NextResponse.json({ ok: false, message: "DB error" }, { status: 500 });
-  }
+  if (error) return NextResponse.json({ ok: false, message: "DB error" }, { status: 500 });
   if (!rows || rows.length === 0) {
     return NextResponse.json({ ok: false, message: "Key invalid" });
   }
@@ -73,49 +64,75 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   if (k.expires_at && new Date(k.expires_at) < now) {
-    if (k.status !== "expired") {
-      await sb.from("keys").update({ status: "expired" }).eq("id", k.id);
-    }
+    // Expired keys are deleted on sight to keep storage low.
+    await sb.from("keys").delete().eq("id", k.id);
     return NextResponse.json({ ok: false, message: "Key expired" });
   }
 
-  // first bind
-  if (!k.first_used_at) {
-    const durSec = durationToSeconds(k.duration_type);
-    const expiresAt = durSec ? new Date(now.getTime() + durSec * 1000).toISOString() : null;
+  const hwidLock = k.hwid_lock !== false; // default locked
+  const durSec = durationToSeconds(k.duration_type);
 
-    const { error: uerr } = await sb
-      .from("keys")
-      .update({
-        first_used_at: now.toISOString(),
+  // ----- open key: no device lock, anyone can use it until it expires -----
+  if (!hwidLock) {
+    if (!k.first_used_at) {
+      const expiresAt = durSec ? new Date(now.getTime() + durSec * 1000).toISOString() : null;
+      const { error: uerr } = await sb
+        .from("keys")
+        .update({
+          first_used_at: now.toISOString(),
+          expires_at: expiresAt,
+          roblox_username: username,
+          roblox_user_id: userId,
+          status: "active",
+        })
+        .eq("id", k.id);
+      if (uerr) return NextResponse.json({ ok: false, message: "DB error" }, { status: 500 });
+      return NextResponse.json({
+        ok: true,
+        message: "Key activated",
+        lifetime: durSec === null,
         expires_at: expiresAt,
-        hwid,
-        roblox_username: username,
-        roblox_user_id: userId,
-        status: "active",
-      })
-      .eq("id", k.id);
-
-    if (uerr) {
-      return NextResponse.json({ ok: false, message: "DB error" }, { status: 500 });
+      });
     }
-
     return NextResponse.json({
       ok: true,
-      message: "Key bound and valid",
-      lifetime: k.duration_type === "lifetime",
-      expires_at: expiresAt,
+      message: "Key valid",
+      lifetime: durSec === null,
+      expires_at: k.expires_at,
     });
   }
 
-  if (k.hwid && k.hwid !== hwid) {
+  // ----- HWID-locked key -----
+  // Not bound yet (fresh key, or HWID was reset) -> bind to this device now.
+  if (!k.hwid) {
+    const patch: Record<string, string | null> = {
+      hwid,
+      roblox_username: username,
+      roblox_user_id: userId,
+      status: "active",
+    };
+    if (!k.first_used_at) {
+      patch.first_used_at = now.toISOString();
+      patch.expires_at = durSec ? new Date(now.getTime() + durSec * 1000).toISOString() : null;
+    }
+    const { error: uerr } = await sb.from("keys").update(patch).eq("id", k.id);
+    if (uerr) return NextResponse.json({ ok: false, message: "DB error" }, { status: 500 });
+    return NextResponse.json({
+      ok: true,
+      message: "Key bound and valid",
+      lifetime: durSec === null,
+      expires_at: patch.expires_at ?? k.expires_at ?? null,
+    });
+  }
+
+  if (k.hwid !== hwid) {
     return NextResponse.json({ ok: false, message: "Key is HWID locked" });
   }
 
   return NextResponse.json({
     ok: true,
     message: "Key valid",
-    lifetime: k.duration_type === "lifetime",
+    lifetime: durSec === null,
     expires_at: k.expires_at,
   });
 }

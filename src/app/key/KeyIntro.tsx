@@ -3,63 +3,35 @@
 import { useEffect, useState } from "react";
 import styles from "./key-ui.module.css";
 
-const LOGO = "https://i.postimg.cc/0jpcGFjZ/image.png";
+const LOGO = "https://i.postimg.cc/RVqqZZvX/astraxbg.png";
 
 /**
- * Full-screen logo overlay that fades in, holds, then fades/scales out to
- * reveal the key page beneath. Only plays once per session.
+ * Plays once when the key entry page loads: the logo scales in over a
+ * pulsing ring, holds, then the overlay fades to reveal the page. The
+ * rings are pure CSS so the motion is visible even before the image loads.
  */
 export function KeyIntro() {
-  const [phase, setPhase] = useState<"idle" | "show" | "leaving" | "done">(
-    "idle",
-  );
+  const [stage, setStage] = useState<"play" | "out" | "gone">("play");
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      if (sessionStorage.getItem("darkson_key_intro") === "1") {
-        setPhase("done");
-        return;
-      }
-    } catch {
-      /* ignore */
-    }
-
-    const r1 = requestAnimationFrame(() => setPhase("show"));
-    const t1 = setTimeout(() => setPhase("leaving"), 1600);
-    const t2 = setTimeout(() => {
-      setPhase("done");
-      try {
-        sessionStorage.setItem("darkson_key_intro", "1");
-      } catch {
-        /* ignore */
-      }
-    }, 2400);
+    const t1 = setTimeout(() => setStage("out"), 2200);
+    const t2 = setTimeout(() => setStage("gone"), 2850);
     return () => {
-      cancelAnimationFrame(r1);
       clearTimeout(t1);
       clearTimeout(t2);
     };
   }, []);
 
-  if (phase === "done" || phase === "idle") {
-    return phase === "idle" ? (
-      <div className={styles.intro} aria-hidden="true" />
-    ) : null;
-  }
-
-  const cls = `${styles.intro} ${
-    phase === "show" ? styles.show : phase === "leaving" ? styles.leaving : ""
-  }`;
+  if (stage === "gone") return null;
 
   return (
-    <div className={cls} aria-hidden="true">
-      <img
-        src={LOGO}
-        alt=""
-        className={styles.introLogo}
-        draggable={false}
-      />
+    <div className={`${styles.intro} ${stage === "out" ? styles.out : ""}`} aria-hidden="true">
+      <div className={styles.introStage}>
+        <span className={styles.introRing} />
+        <span className={`${styles.introRing} ${styles.r2}`} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={LOGO} alt="" className={styles.introMark} draggable={false} />
+      </div>
     </div>
   );
 }

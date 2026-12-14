@@ -29,9 +29,9 @@ async function run(req: NextRequest): Promise<NextResponse> {
     }
   }
 
-  const { expired } = await sweepExpiredKeys();
+  const { deleted } = await sweepExpiredKeys();
   await sweepStaleRows();
-  return NextResponse.json({ ok: true, expired });
+  return NextResponse.json({ ok: true, deleted });
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {

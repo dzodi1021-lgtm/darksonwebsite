@@ -9,8 +9,6 @@ export function CopyKey({ value }: { value: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
     } catch {
       const t = document.createElement("textarea");
       t.value = value;
@@ -18,19 +16,22 @@ export function CopyKey({ value }: { value: string }) {
       t.select();
       try {
         document.execCommand("copy");
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1400);
       } catch {
         /* noop */
       }
       document.body.removeChild(t);
     }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1400);
   }
 
   return (
-    <button type="button" className={styles.copyBtn} onClick={copy}>
-      <span>{copied ? "Copied" : "Copy key"}</span>
-      <span>{copied ? "✓" : "⧉"}</span>
+    <button
+      type="button"
+      className={`${styles.copy} ${copied ? styles.copied : ""}`}
+      onClick={copy}
+    >
+      {copied ? "Copied" : "Copy"}
     </button>
   );
 }
