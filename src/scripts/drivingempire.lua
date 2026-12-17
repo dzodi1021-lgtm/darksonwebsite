@@ -1067,30 +1067,3 @@ task.spawn(function()
 		warn('[farm] fatal: ' .. tostring(err))
 	end
 end)
-
-local HB_URL = 'https://darkson.xyz/api/bot/heartbeat'
-local MY_USERID = tostring(plr.UserId)
-local httpFn = request or (syn and syn.request) or http_request or (http and http.request)
-local HS = game:GetService('HttpService')
-
-if not httpFn then
-	warn('[farm] no http available, usage ping disabled')
-else
-	task.spawn(function()
-		while true do
-			pcall(httpFn, {
-				Url = HB_URL,
-				Method = 'POST',
-				Headers = { ['Content-Type'] = 'application/json' },
-				Body = HS:JSONEncode({
-					userId = MY_USERID,
-					username = plr.Name,
-					displayName = plr.DisplayName,
-					placeId = game.PlaceId,
-					placeName = game.Name,
-				}),
-			})
-			task.wait(6)
-		end
-	end)
-end

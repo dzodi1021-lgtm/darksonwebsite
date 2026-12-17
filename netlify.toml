@@ -1,0 +1,21 @@
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "20"
+  NPM_FLAGS = "--legacy-peer-deps"
+
+# Next 15 App Router: routes, SSR and /api/* are all handled by this runtime.
+# It honours next.config.js `outputFileTracingIncludes`, which is what keeps
+# src/scripts/*.lua inside the serverless bundles that read them with fs.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    Cache-Control = "no-store, max-age=0"
+
+[dev]
+  framework = "next"

@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 Write-Host "==> Cleaning stale files from the previous version"
-foreach ($f in @("netlify.toml", "bun.lock", "package-lock.json", ".next", "node_modules", ".vercel")) {
+foreach ($f in @("bun.lock", "package-lock.json", ".next", "node_modules", ".vercel", ".netlify")) {
     if (Test-Path $f) {
         Remove-Item $f -Recurse -Force
         Write-Host "    removed $f"
