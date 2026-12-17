@@ -424,3 +424,11 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #3f3f46;
 }
+
+/* Netlify free-tier HUD badge: injected iframe, no opt-out on free plan. */
+iframe#nl-badge-frame,
+iframe#nl-hud-frame {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
