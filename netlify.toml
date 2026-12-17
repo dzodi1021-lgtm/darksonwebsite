@@ -3,8 +3,12 @@
   publish = ".next"
 
 [build.environment]
-  NODE_VERSION = "20"
-  NPM_FLAGS = "--legacy-peer-deps"
+  # @supabase/supabase-js needs Node 22+ (it relies on the global WebSocket),
+  # so do not pin anything older here.
+  NODE_VERSION = "24"
+  # Do not add NPM_FLAGS = "--legacy-peer-deps": webpack-obfuscator (used in
+  # next.config.js) gets its `webpack` and `javascript-obfuscator` peers from
+  # npm's automatic peer install, and that flag skips them, so the build fails.
 
 # Next 15 App Router: routes, SSR and /api/* are all handled by this runtime.
 # It honours next.config.js `outputFileTracingIncludes`, which is what keeps
