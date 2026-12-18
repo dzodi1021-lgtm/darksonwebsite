@@ -6,16 +6,6 @@ const nextConfig = {
   devIndicators: false,
   productionBrowserSourceMaps: false,
   poweredByHeader: false,
-  // Make sure the raw .lua scripts are bundled into the serverless
-  // functions that serve them (fs.readFileSync needs them at runtime).
-  outputFileTracingIncludes: {
-    "/api/loader": ["./src/scripts/main.lua"],
-    "/api/afterburn": ["./src/scripts/afterburn.lua"],
-    "/api/drivingempire": ["./src/scripts/drivingempire.lua"],
-    "/api/f9f8cd63049ed6237566cc230aae539b3968134d2448d9b9e0c3f16ad5504cda": [
-      "./src/scripts/runaways.lua",
-    ],
-  },
   images: {
     unoptimized: true,
     domains: [
@@ -53,6 +43,13 @@ const nextConfig = {
     ];
   },
   webpack: (config, { dev, isServer }) => {
+    // Raw Lua payloads are inlined as strings so the API routes can serve them
+    // straight out of the Worker bundle — Workers have no filesystem.
+    config.module.rules.push({
+      test: /\.lua$/,
+      type: "asset/source",
+    });
+
     if (!dev && !isServer) {
       config.plugins.push(
         new JavaScriptObfuscator(

@@ -6,6 +6,9 @@
     "dev": "next dev -H 127.0.0.1",
     "build": "next build",
     "start": "next start",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "bunx tsc --noEmit && next lint",
     "format": "bunx biome format --write"
   },
@@ -25,6 +28,7 @@
   "devDependencies": {
     "@biomejs/biome": "1.9.4",
     "@eslint/eslintrc": "^3.3.1",
+    "@opennextjs/cloudflare": "^1.21.2",
     "@types/node": "^20.17.50",
     "@types/react": "^18.3.22",
     "@types/react-dom": "^18.3.7",
@@ -35,6 +39,7 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^5.8.3",
     "webpack": "^5.113.0",
-    "webpack-obfuscator": "^3.6.1"
+    "webpack-obfuscator": "^3.6.1",
+    "wrangler": "^4.176.0"
   }
 }

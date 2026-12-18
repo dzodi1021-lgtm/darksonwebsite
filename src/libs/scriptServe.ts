@@ -1,5 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
+import afterburnLua from "@/scripts/afterburn.lua";
+import drivingempireLua from "@/scripts/drivingempire.lua";
+import mainLua from "@/scripts/main.lua";
+import road51Lua from "@/scripts/road51.lua";
+import runawaysLua from "@/scripts/runaways.lua";
 
 const LOGO = "https://i.postimg.cc/RVqqZZvX/astraxbg.png";
 const DISCORD =
@@ -7,13 +10,18 @@ const DISCORD =
 
 export type ScriptName = "runaways" | "main" | "afterburn" | "drivingempire" | "road51";
 
+// Inlined at build time by the `asset/source` webpack rule in next.config.js.
+// Workers have no filesystem, so the scripts cannot be read with fs at runtime.
+const SCRIPTS: Record<ScriptName, string> = {
+  main: mainLua,
+  afterburn: afterburnLua,
+  drivingempire: drivingempireLua,
+  road51: road51Lua,
+  runaways: runawaysLua,
+};
+
 export function readScript(name: ScriptName): string {
-  try {
-    const p = path.join(process.cwd(), "src", "scripts", `${name}.lua`);
-    return fs.readFileSync(p, "utf8");
-  } catch {
-    return "-- ASTRA X: script not found";
-  }
+  return SCRIPTS[name] || "-- ASTRA X: script not found";
 }
 
 /**

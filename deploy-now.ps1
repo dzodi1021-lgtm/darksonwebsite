@@ -35,7 +35,8 @@ $sha1 = [System.Security.Cryptography.SHA1]::Create()
 $local = [ordered]@{}
 foreach ($f in Get-ChildItem -Recurse -File -Force) {
     $rel = $f.FullName.Substring($root.Length + 1) -replace '\\', '/'
-    if ($rel -match '^(node_modules|\.next|\.git|\.netlify|\.vercel)/') { continue }
+    if ($rel -match '^(node_modules|\.next|\.git|\.netlify|\.vercel|\.open-next|\.wrangler)/') { continue }
+    if ($rel -match '\.(log|pid)$') { continue }
     if ($rel -match '(^|/)\.env' -and $rel -ne '.env.example') { continue }
     if ($rel -eq '.github-token' -or $rel -eq 'next-env.d.ts' -or $rel -match '\.tsbuildinfo$') { continue }
     $bytes = [IO.File]::ReadAllBytes($f.FullName)
