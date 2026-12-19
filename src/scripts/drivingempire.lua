@@ -402,13 +402,13 @@ local function main()
 
 	-- Santa's Helper (Air) state, kept separate from the truck loop.
 	local xaPlanId, xaPhase, xaLastTpKey, xaLastTpAt, xaPickTpAt, xaDropTpAt, xaHoldAt
-	local xaDropReadyPlan
+	local xaDropReadyPlan, xaSafeForSpawnAt
 	local xaStartReqs, xaNextStartAt, xaNoStateAt, xaEndAt, xaDespawnAt, xaSpawnAt
 	local xaPlanLogAt = 0
 
 	local function resetXmasAir()
 		xaPlanId, xaPhase, xaLastTpKey, xaLastTpAt, xaPickTpAt, xaDropTpAt, xaHoldAt = nil, nil, nil, nil, nil, nil, nil
-		xaDropReadyPlan = nil
+		xaDropReadyPlan, xaSafeForSpawnAt = nil, nil
 	end
 
 	local function reset()
@@ -1094,48 +1094,81 @@ local function main()
 	end
 
 	-- Cutoff timer only runs while the aircraft is outside the pickup zone.
-	-- Park at a point well clear of both zones so the server counts the wait.
-	local function airHoldPoint(pp, dp)
-		local mid = Vector3.new((pp.X + dp.X) * 0.5, 0, (pp.Z + dp.Z) * 0.5)
-		local dx, dz = dp.X - pp.X, dp.Z - pp.Z
-		local dist = math.sqrt(dx * dx + dz * dz)
-		if dist < 1 then dist = 1 end
-		local px, pz = -dz / dist, dx / dist
-		local function far(x, z)
-			return Vector2.new(x - pp.X, z - pp.Z).Magnitude > 5500
-				and Vector2.new(x - dp.X, z - dp.Z).Magnitude > 5500
-		end
-		local x, z = mid.X, mid.Z
-		if not far(x, z) then
-			local need = math.max(7000, dist * 0.35)
-			x, z = mid.X + px * need, mid.Z + pz * need
-			if not far(x, z) then
-				x, z = mid.X - px * need, mid.Z - pz * need
-			end
-		end
-		return Vector3.new(x, math.max(pp.Y, dp.Y), z)
-	end
-
-	local function airTp(model, weight, target)
+	-- Hold close enough to the pickup that terrain is streamed, on dry land
+	-- outside both stops' boxes. If no land is found, hold in the sky anchored.
+	local function airProbeGround(x, z, model)
 		local rp = RaycastParams.new()
 		rp.FilterType = Enum.RaycastFilterType.Exclude
-		local ignore = { model }
+		local ignore = {}
+		if model then table.insert(ignore, model) end
 		if plr.Character then table.insert(ignore, plr.Character) end
 		rp.FilterDescendantsInstances = ignore
-		local hit = workspace:Raycast(target + Vector3.new(0, 120, 0), Vector3.new(0, -400, 0), rp)
-		local groundY = hit and hit.Position.Y or target.Y
-		local resting = 0
-		pcall(function()
-			local h = aircraftGroundUtil.GetRestingHeight(model, weight)
-			if type(h) == 'number' then resting = h end
-		end)
-		local dest = Vector3.new(target.X, groundY + resting + 0.3, target.Z)
+		local hit = workspace:Raycast(Vector3.new(x, 600, z), Vector3.new(0, -1200, 0), rp)
+		if not hit then return nil end
+		if hit.Material == Enum.Material.Water then return nil end
+		if hit.Position.Y <= 5 then return nil end
+		return hit.Position.Y
+	end
+
+	local function airHoldPoint(st, pp, dp, model)
+		local stops = { st.AirPickup, st.AirDropoff }
+		local baseY = math.max(pp.Y, dp.Y, 50)
+		local function insideZone(x, z)
+			local p = Vector3.new(x, baseY, z)
+			for _, stop in ipairs(stops) do
+				if stop then
+					local ok, inZone = pcall(function()
+						return airRunwayUtil.IsInStopZone(stop, p, 250)
+					end)
+					if ok and inZone then return true end
+				end
+			end
+			return false
+		end
+		local radii = { 500, 700, 900, 1200, 1500, 1800, 2200 }
+		for _, r in ipairs(radii) do
+			for step = 0, 15 do
+				local ang = step * math.pi / 8
+				local x = pp.X + math.cos(ang) * r
+				local z = pp.Z + math.sin(ang) * r
+				if not insideZone(x, z) then
+					local gy = airProbeGround(x, z, model)
+					if gy then
+						return Vector3.new(x, gy, z), false
+					end
+				end
+			end
+		end
+		local mid = Vector3.new((pp.X + dp.X) * 0.5, 0, (pp.Z + dp.Z) * 0.5)
+		local y = math.max(pp.Y, dp.Y, 80) + 350
+		return Vector3.new(mid.X, y, mid.Z), true
+	end
+
+	local function airTp(model, weight, target, holdSky)
+		local dest
+		if holdSky then
+			dest = Vector3.new(target.X, target.Y, target.Z)
+		else
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			local ignore = { model }
+			if plr.Character then table.insert(ignore, plr.Character) end
+			rp.FilterDescendantsInstances = ignore
+			local hit = workspace:Raycast(target + Vector3.new(0, 120, 0), Vector3.new(0, -400, 0), rp)
+			local groundY = hit and hit.Position.Y or target.Y
+			local resting = 0
+			pcall(function()
+				local h = aircraftGroundUtil.GetRestingHeight(model, weight)
+				if type(h) == 'number' then resting = h end
+			end)
+			dest = Vector3.new(target.X, groundY + resting + 0.3, target.Z)
+		end
 		pcall(function() tpGuard.AuthorizeNextTeleport() end)
 		model.PrimaryPart = weight
 		model:SetPrimaryPartCFrame(CFrame.new(dest))
 		for _, v in ipairs(model:GetDescendants()) do
 			if v:IsA('BasePart') then
-				v.Anchored = false
+				v.Anchored = holdSky and true or false
 				v.AssemblyLinearVelocity = Vector3.zero
 				v.AssemblyAngularVelocity = Vector3.zero
 			end
@@ -1257,15 +1290,43 @@ local function main()
 				hum.Sit = false
 				hum.Jump = true
 			end
+			-- Never respawn the aircraft in water or at a dead hold spot:
+			-- bring the character back to the Santa pad first.
+			local pad = getSantaPad()
+			local safePos = pad and (pad.Position + Vector3.new(0, 4, 0)) or CONFIG.santaPadPos
+			local rootNow = char:FindFirstChild('HumanoidRootPart')
+			if rootNow then
+				local flatDist = Vector2.new(rootNow.Position.X - safePos.X, rootNow.Position.Z - safePos.Z).Magnitude
+				if flatDist > 25 or rootNow.Position.Y < safePos.Y - 15 then
+					local okPivot = pcall(function() char:PivotTo(CFrame.new(safePos)) end)
+					if okPivot then
+						local r2 = char:FindFirstChild('HumanoidRootPart')
+						if r2 then
+							r2.AssemblyLinearVelocity = Vector3.zero
+							r2.AssemblyAngularVelocity = Vector3.zero
+						end
+						xaSafeForSpawnAt = tick()
+						dbg('air: moved character to pad for respawn (was %.0f,%.0f,%.0f)',
+							rootNow.Position.X, rootNow.Position.Y, rootNow.Position.Z)
+						xmasStatus = 'moving to pad for respawn'
+						return
+					end
+				end
+			end
+			if xaSafeForSpawnAt and tick() - xaSafeForSpawnAt < 0.6 then
+				xmasStatus = 'stabilizing at pad'
+				return
+			end
 			if tick() - (xaSpawnAt or 0) > CONFIG.airSpawnRetry then
 				xaSpawnAt = tick()
+				xaDropReadyPlan, xaLastTpKey, xaHoldAt = nil, nil, nil
 				RS.Remotes.VehicleEvent:FireServer('Spawn', CONFIG.aircraftId)
-				dbg('air: spawn %s requested', CONFIG.aircraftId)
+				dbg('air: spawn %s requested at (%.0f,%.0f,%.0f)', CONFIG.aircraftId, safePos.X, safePos.Y, safePos.Z)
 			end
 			xmasStatus = 'spawning aircraft'
 			return
 		end
-		xaDespawnAt, xaSpawnAt = nil, nil
+		xaDespawnAt, xaSpawnAt, xaSafeForSpawnAt = nil, nil, nil
 
 		local weight = model:FindFirstChild('Weight')
 		if not weight then
@@ -1340,13 +1401,13 @@ local function main()
 			local key = ('away|%s'):format(tostring(planId))
 			if xaLastTpKey ~= key then
 				if now - (xaLastTpAt or 0) > 1.5 then
-					local hold = airHoldPoint(pickPos, dropPos)
-					local dest = airTp(model, weight, hold)
+					local hold, holdSky = airHoldPoint(state, pickPos, dropPos, model)
+					local dest = airTp(model, weight, hold, holdSky)
 					xaLastTpKey = key
 					xaHoldAt = now
 					xaLastTpAt = now
-					dbg('air: tp hold plan=%s carried=%d/%d dest=(%.0f,%.0f,%.0f) cutoff=%d',
-						tostring(planId), carried, cap, dest.X, dest.Y, dest.Z, cutoffWait)
+					dbg('air: tp hold plan=%s carried=%d/%d dest=(%.0f,%.0f,%.0f) sky=%s cutoff=%d',
+						tostring(planId), carried, cap, dest.X, dest.Y, dest.Z, tostring(holdSky), cutoffWait)
 				end
 				xmasStatus = 'leaving pickup zone'
 				return
