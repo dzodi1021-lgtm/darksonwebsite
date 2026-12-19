@@ -41,9 +41,12 @@ local function alive()
 	return getgenv().DEFarmGen == MY_GEN
 end
 
+local dbg
+
 local function log(fmt, ...)
-	if alive() then
-		print('[farm] ' .. string.format(fmt, ...))
+	-- file only, keep the console clean
+	if dbg then
+		dbg(fmt, ...)
 	end
 end
 
@@ -66,7 +69,7 @@ local function debugOn()
 	return getgenv().DEFarmDebug ~= false
 end
 
-local function dbg(fmt, ...)
+dbg = function(fmt, ...)
 	if not DEBUG or not debugOn() or not alive() then return end
 	local msg = string.format(fmt, ...)
 	-- file only, keep the console clean
@@ -270,6 +273,27 @@ local function startHud()
 	local presentStatusRow = PresentsTab:AddParagraph({ Title = 'Present hunt autofarm', Content = 'idle' })
 	local presentCountRow = PresentsTab:AddParagraph({ Title = '0 presents', Content = 'collected this session' })
 	local presentsLastStatus, presentsLastCount = '', -1
+
+	local DiscordTab = Window:AddTab({ Title = 'Discord', Icon = 'message-circle' })
+
+	DiscordTab:AddParagraph({
+		Title = 'Join the Discord',
+		Content = 'https://discord.gg/ZmTvbWstZc',
+	})
+
+	DiscordTab:AddButton({
+		Title = 'Join Discord',
+		Description = 'copy the invite link to your clipboard',
+		Callback = function()
+			local link = 'https://discord.gg/ZmTvbWstZc'
+			local ok = pcall(function() setclipboard(link) end)
+			Fluent:Notify({
+				Title = 'Discord',
+				Content = ok and 'Invite link copied to clipboard' or link,
+				Duration = 4,
+			})
+		end,
+	})
 
 	pcall(function() Window:SelectTab(1) end)
 
