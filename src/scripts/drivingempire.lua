@@ -12,6 +12,7 @@ local CONFIG = {
 	-- The farm always spawns this exact truck and never any other vehicle.
 	truckId = 'Ford-LTL9000-1989',
 	aircraftId = 'Swift-Crestline-2026',
+	fallbackAircraftId = 'Aervin-Meadow-2026',
 	stallRecover = 120,
 	noJobRecover = 60,
 	stateRecover = 15,
@@ -367,7 +368,7 @@ local updateHud
 
 local function main()
 	local delivery, deliveryUtil, vehicles, vehicleUtil, towablesUtil, towables
-	local towablesData, vehicleData, tpGuard, airRunwayUtil, aircraftGroundUtil, collectibleSpawner
+	local towablesData, vehicleData, tpGuard, airRunwayUtil, aircraftGroundUtil, collectibleSpawner, vehicleConstants
 
 	do
 		local ok, err = pcall(function()
@@ -383,6 +384,7 @@ local function main()
 			airRunwayUtil = requireRS('Modules.Shared.Jobs.Delivery.AirRunwayUtil')
 			aircraftGroundUtil = requireRS('Modules.Shared.Vehicles.AircraftGroundUtil')
 			collectibleSpawner = requireRS('Modules.Client.CollectibleSpawner.CollectibleSpawnerController')
+			vehicleConstants = requireRS('Modules.Shared.Vehicles.VehicleConstants')
 		end)
 		if not ok then
 			warn('[farm] modules: ' .. tostring(err))
@@ -452,6 +454,7 @@ local function main()
 	local xaDropReadyPlan, xaSafeForSpawnAt
 	local xaStartReqs, xaNextStartAt, xaNoStateAt, xaEndAt, xaDespawnAt, xaSpawnAt
 	local xaPlanLogAt = 0
+	local xmasAircraftList, xmasAircraftIdx, xmasAircraftPending
 
 	local presentsLastPos, presentsLastAt, presentsLogCount = nil, 0, 0
 
@@ -462,6 +465,73 @@ local function main()
 	local function resetXmasAir()
 		xaPlanId, xaPhase, xaLastTpKey, xaLastTpAt, xaPickTpAt, xaDropTpAt, xaHoldAt = nil, nil, nil, nil, nil, nil, nil
 		xaDropReadyPlan, xaSafeForSpawnAt = nil, nil
+		xmasAircraftList, xmasAircraftIdx, xmasAircraftPending = nil, nil, nil
+	end
+
+	local function xmasOwnedAircraft()
+		local planes, helis, seen = {}, {}, {}
+		local okIds, ids = pcall(function() return vehicleData.GetOwnedVehicleIds(plr) end)
+		if not okIds or type(ids) ~= 'table' then
+			return { CONFIG.fallbackAircraftId, CONFIG.aircraftId }
+		end
+		local function owned(id)
+			for _, v in ipairs(ids) do
+				if v == id then return true end
+			end
+			return false
+		end
+		local function add(id, forceFirst)
+			if type(id) ~= 'string' or seen[id] then return end
+			local okCh, chassis = pcall(vehicleUtil.getVehicleChassisType, id)
+			if not okCh or not chassis then return end
+			local okAir, isAir = pcall(vehicleConstants.isAircraft, chassis)
+			if not okAir or not isAir then return end
+			seen[id] = true
+			if forceFirst or chassis == 'Airplane' then
+				planes[#planes + 1] = id
+			else
+				helis[#helis + 1] = id
+			end
+		end
+		local want = getgenv().DEAircraftId
+		if type(want) == 'string' and owned(want) then add(want, true) end
+		if owned(CONFIG.fallbackAircraftId) then add(CONFIG.fallbackAircraftId, true) end
+		if owned(CONFIG.aircraftId) then add(CONFIG.aircraftId, true) end
+		for _, id in ipairs(ids) do add(id) end
+		local list = {}
+		for _, id in ipairs(planes) do list[#list + 1] = id end
+		for _, id in ipairs(helis) do list[#list + 1] = id end
+		if #list == 0 then
+			list[1] = CONFIG.fallbackAircraftId
+			list[2] = CONFIG.aircraftId
+		end
+		return list
+	end
+
+	local function xmasEnsureAircraft()
+		if not xmasAircraftList or #xmasAircraftList == 0 then
+			xmasAircraftList = xmasOwnedAircraft()
+			xmasAircraftIdx = 1
+			dbg('air: aircraft candidates=%s', table.concat(xmasAircraftList, ', '))
+		end
+		if not xmasAircraftIdx or xmasAircraftIdx > #xmasAircraftList then
+			xmasAircraftIdx = 1
+		end
+		return xmasAircraftList[xmasAircraftIdx]
+	end
+
+	local function xmasNextAircraft()
+		xmasEnsureAircraft()
+		xmasAircraftIdx = ((xmasAircraftIdx or 1) % #xmasAircraftList) + 1
+		return xmasAircraftList[xmasAircraftIdx]
+	end
+
+	local function xmasIsOwnedAircraft(id)
+		xmasEnsureAircraft()
+		for _, a in ipairs(xmasAircraftList) do
+			if a == id then return true end
+		end
+		return false
 	end
 
 	local function reset()
@@ -1314,6 +1384,8 @@ local function main()
 				xmasStatus = 'ending current job'
 				return
 			end
+			xmasAircraftList, xmasAircraftIdx, xmasAircraftPending = nil, nil, nil
+			xaSpawnAt = nil
 			if tick() >= (xaNextStartAt or 0) then
 				xaNextStartAt = tick() + CONFIG.airStartRetry
 				xaStartReqs = (xaStartReqs or 0) + 1
@@ -1387,11 +1459,13 @@ local function main()
 
 		local model = vehicleUtil.GetPlayerSpawnedVehicle(plr)
 		local carType = model and model:FindFirstChild('CarType')
-		if model and (not carType or carType.Value ~= CONFIG.aircraftId) then
+		local modelId = carType and tostring(carType.Value) or nil
+		xmasEnsureAircraft()
+		if model and not xmasIsOwnedAircraft(modelId) then
 			if tick() - (xaDespawnAt or 0) > 2 then
 				xaDespawnAt = tick()
 				pcall(function() vehicles.DespawnVehicle() end)
-				dbg('air: despawn other vehicle %s', tostring(carType and carType.Value))
+				dbg('air: despawn other vehicle %s', tostring(modelId))
 			end
 			xmasStatus = 'swapping aircraft'
 			return
@@ -1429,15 +1503,23 @@ local function main()
 				return
 			end
 			if tick() - (xaSpawnAt or 0) > CONFIG.airSpawnRetry then
+				local target = xmasEnsureAircraft()
+				if xmasAircraftPending and xmasAircraftPending == target then
+					local nextId = xmasNextAircraft()
+					dbg('air: spawn timeout for %s, trying %s', tostring(target), tostring(nextId))
+					target = nextId
+				end
 				xaSpawnAt = tick()
+				xmasAircraftPending = target
 				xaDropReadyPlan, xaLastTpKey, xaHoldAt = nil, nil, nil
-				RS.Remotes.VehicleEvent:FireServer('Spawn', CONFIG.aircraftId)
-				dbg('air: spawn %s requested at (%.0f,%.0f,%.0f)', CONFIG.aircraftId, safePos.X, safePos.Y, safePos.Z)
+				RS.Remotes.VehicleEvent:FireServer('Spawn', target)
+				dbg('air: spawn %s requested at (%.0f,%.0f,%.0f)', target, safePos.X, safePos.Y, safePos.Z)
 			end
 			xmasStatus = 'spawning aircraft'
 			return
 		end
 		xaDespawnAt, xaSpawnAt, xaSafeForSpawnAt = nil, nil, nil
+		xmasAircraftPending = nil
 
 		local weight = model:FindFirstChild('Weight')
 		if not weight then
