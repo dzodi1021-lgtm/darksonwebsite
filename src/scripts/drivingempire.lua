@@ -168,7 +168,7 @@ getgenv().DEFarmStop = function()
 	end
 end
 
-local farmEnabled = true
+local farmEnabled = false
 
 getgenv().DEFarmSetEnabled = function(value)
 	farmEnabled = not not value
@@ -224,7 +224,7 @@ local function startHud()
 
 	Tab:AddToggle(1, {
 		Title = 'Delivery autofarm',
-		Default = true,
+		Default = false,
 		Callback = function(value)
 			if type(value) == 'boolean' then
 				getgenv().DEFarmSetEnabled(value)
@@ -257,7 +257,7 @@ local function startHud()
 	local PresentsTab = Window:AddTab({ Title = 'Presents', Icon = 'gift' })
 
 	PresentsTab:AddToggle(1, {
-		Title = 'Present hunt TP autofarm',
+		Title = 'Present hunt autofarm',
 		Default = false,
 		Callback = function(value)
 			if type(value) == 'boolean' then
@@ -266,7 +266,7 @@ local function startHud()
 		end,
 	})
 
-	local presentStatusRow = PresentsTab:AddParagraph({ Title = 'idle', Content = 'present hunt status' })
+	local presentStatusRow = PresentsTab:AddParagraph({ Title = 'Present hunt autofarm', Content = 'idle' })
 	local presentCountRow = PresentsTab:AddParagraph({ Title = '0 presents', Content = 'collected this session' })
 	local presentsLastStatus, presentsLastCount = '', -1
 
@@ -350,8 +350,8 @@ local function startHud()
 			if not presentStatusRow.Frame.Parent then return end
 			if presentStatus ~= presentsLastStatus then
 				presentsLastStatus = presentStatus
-				presentStatusRow.TitleLabel.Text = tostring(presentStatus)
-				presentStatusRow.DescLabel.Text = 'tps to nearest present while any remain'
+				presentStatusRow.TitleLabel.Text = 'Present hunt autofarm'
+				presentStatusRow.DescLabel.Text = tostring(presentStatus)
 			end
 			if presentCollected ~= presentsLastCount then
 				presentsLastCount = presentCollected
@@ -1122,7 +1122,7 @@ local function main()
 
 	local noJobSince = tick()
 	local lastPoke = tick()
-	local wasEnabled = true
+	local wasEnabled = false
 	local wasXmasEnabled = false
 	local wasPresentsEnabled = false
 
@@ -1157,8 +1157,7 @@ local function main()
 				presentCollected += 1
 				if presentCollected - (presentsLogCount or 0) >= 25 then
 					presentsLogCount = presentCollected
-					dbg('presents: collected %d (last %.0f,%.0f,%.0f)',
-						presentCollected, presentsLastPos.X, presentsLastPos.Y, presentsLastPos.Z)
+					dbg('presents: collected %d', presentCollected)
 				end
 			end
 			presentsLastPos = nil
@@ -1181,7 +1180,7 @@ local function main()
 		end
 		presentsLastPos = nextPos
 		presentsLastAt = now
-		presentStatus = ('tp present %.0f, %.0f [%d]'):format(nextPos.X, nextPos.Z, presentCollected)
+		presentStatus = 'collecting presents'
 	end
 
 	local function getSantaPad()
