@@ -23,6 +23,8 @@ local CONFIG = {
 	airStartRetry = 3,
 	airCutoffMargin = 8,
 	santaPadPos = Vector3.new(-2980, 25, 14525),
+	presentEvent = 'Winterfest2026RoadPresents',
+	presentHold = 0.5,
 }
 
 if getgenv().DEFarmHud then
@@ -185,6 +187,18 @@ getgenv().DEChristmasStop = function()
 	christmasEnabled = false
 end
 
+local presentsEnabled = false
+local presentStatus = 'idle'
+local presentCollected = 0
+
+getgenv().DEPresentsSetEnabled = function(value)
+	presentsEnabled = not not value
+end
+
+getgenv().DEPresentsStop = function()
+	presentsEnabled = false
+end
+
 local function startHud()
 	local ok, Fluent = pcall(function()
 		return loadstring(game:HttpGet('https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua'))()
@@ -240,6 +254,22 @@ local function startHud()
 	local xmasCashBase, xmasSessionStart, xmasWasEnabled
 	local xmasLastStatus, xmasLastMoney, xmasLastTime = '', '', ''
 
+	local PresentsTab = Window:AddTab({ Title = 'Presents', Icon = 'gift' })
+
+	PresentsTab:AddToggle(1, {
+		Title = 'Present hunt TP autofarm',
+		Default = false,
+		Callback = function(value)
+			if type(value) == 'boolean' then
+				getgenv().DEPresentsSetEnabled(value)
+			end
+		end,
+	})
+
+	local presentStatusRow = PresentsTab:AddParagraph({ Title = 'idle', Content = 'present hunt status' })
+	local presentCountRow = PresentsTab:AddParagraph({ Title = '0 presents', Content = 'collected this session' })
+	local presentsLastStatus, presentsLastCount = '', -1
+
 	pcall(function() Window:SelectTab(1) end)
 
 	return function()
@@ -279,39 +309,55 @@ local function startHud()
 		end
 
 		pcall(function()
-			if not xmasStatusRow.Frame.Parent then return end
-			if christmasEnabled and not xmasWasEnabled then
-				xmasWasEnabled = true
-				xmasCashBase = readCash()
-				xmasSessionStart = tick()
-			elseif not christmasEnabled then
-				xmasWasEnabled = false
-			end
-
-			if xmasStatus ~= xmasLastStatus then
-				xmasLastStatus = xmasStatus
-				xmasStatusRow.TitleLabel.Text = tostring(xmasStatus)
-				xmasStatusRow.DescLabel.Text = ('air delivered %d | cutoff margin %ds'):format(xmasDelivered, xmasCutoffMargin)
-			end
-
-			if xmasWasEnabled then
-				local xcash = readCash()
-				local xearned = (xcash and xmasCashBase) and (xcash - xmasCashBase) or 0
-				local xelapsed = tick() - (xmasSessionStart or tick())
-				local xmoney = ('%s %s $'):format(xearned < 0 and '-' or '+', fmt(math.abs(xearned)))
-				local xtime = fmtTime(xelapsed)
-				if xmoney ~= xmasLastMoney then
-					xmasLastMoney = xmoney
-					xmasMoneyRow.TitleLabel.Text = xmoney
-					local xdesc = xelapsed > 30
-						and ('air money earned | %s/min'):format(fmt(xearned / (xelapsed / 60)))
-						or 'air money earned'
-					xmasMoneyRow.DescLabel.Text = xdesc
+			if xmasStatusRow.Frame.Parent then
+				if christmasEnabled and not xmasWasEnabled then
+					xmasWasEnabled = true
+					xmasCashBase = readCash()
+					xmasSessionStart = tick()
+				elseif not christmasEnabled then
+					xmasWasEnabled = false
 				end
-				if xtime ~= xmasLastTime then
-					xmasLastTime = xtime
-					xmasTimeRow.TitleLabel.Text = xtime
+
+				if xmasStatus ~= xmasLastStatus then
+					xmasLastStatus = xmasStatus
+					xmasStatusRow.TitleLabel.Text = tostring(xmasStatus)
+					xmasStatusRow.DescLabel.Text = ('air delivered %d | cutoff margin %ds'):format(xmasDelivered, xmasCutoffMargin)
 				end
+
+				if xmasWasEnabled then
+					local xcash = readCash()
+					local xearned = (xcash and xmasCashBase) and (xcash - xmasCashBase) or 0
+					local xelapsed = tick() - (xmasSessionStart or tick())
+					local xmoney = ('%s %s $'):format(xearned < 0 and '-' or '+', fmt(math.abs(xearned)))
+					local xtime = fmtTime(xelapsed)
+					if xmoney ~= xmasLastMoney then
+						xmasLastMoney = xmoney
+						xmasMoneyRow.TitleLabel.Text = xmoney
+						local xdesc = xelapsed > 30
+							and ('air money earned | %s/min'):format(fmt(xearned / (xelapsed / 60)))
+							or 'air money earned'
+						xmasMoneyRow.DescLabel.Text = xdesc
+					end
+					if xtime ~= xmasLastTime then
+						xmasLastTime = xtime
+						xmasTimeRow.TitleLabel.Text = xtime
+					end
+				end
+			end
+		end)
+
+		pcall(function()
+			if not presentStatusRow.Frame.Parent then return end
+			if presentStatus ~= presentsLastStatus then
+				presentsLastStatus = presentStatus
+				presentStatusRow.TitleLabel.Text = tostring(presentStatus)
+				presentStatusRow.DescLabel.Text = 'tps to nearest present while any remain'
+			end
+			if presentCollected ~= presentsLastCount then
+				presentsLastCount = presentCollected
+				local title = ('%d presents'):format(presentCollected)
+				presentCountRow.TitleLabel.Text = title
+				presentCountRow.DescLabel.Text = presentsEnabled and 'collected this session' or 'session stopped'
 			end
 		end)
 	end
@@ -321,7 +367,7 @@ local updateHud
 
 local function main()
 	local delivery, deliveryUtil, vehicles, vehicleUtil, towablesUtil, towables
-	local towablesData, vehicleData, tpGuard, airRunwayUtil, aircraftGroundUtil
+	local towablesData, vehicleData, tpGuard, airRunwayUtil, aircraftGroundUtil, collectibleSpawner
 
 	do
 		local ok, err = pcall(function()
@@ -336,6 +382,7 @@ local function main()
 			tpGuard = requireRS('Modules.Client.Exploit.VehicleTeleportDetectionController')
 			airRunwayUtil = requireRS('Modules.Shared.Jobs.Delivery.AirRunwayUtil')
 			aircraftGroundUtil = requireRS('Modules.Shared.Vehicles.AircraftGroundUtil')
+			collectibleSpawner = requireRS('Modules.Client.CollectibleSpawner.CollectibleSpawnerController')
 		end)
 		if not ok then
 			warn('[farm] modules: ' .. tostring(err))
@@ -405,6 +452,12 @@ local function main()
 	local xaDropReadyPlan, xaSafeForSpawnAt
 	local xaStartReqs, xaNextStartAt, xaNoStateAt, xaEndAt, xaDespawnAt, xaSpawnAt
 	local xaPlanLogAt = 0
+
+	local presentsLastPos, presentsLastAt, presentsLogCount = nil, 0, 0
+
+	local function resetPresents()
+		presentsLastPos, presentsLastAt = nil, 0
+	end
 
 	local function resetXmasAir()
 		xaPlanId, xaPhase, xaLastTpKey, xaLastTpAt, xaPickTpAt, xaDropTpAt, xaHoldAt = nil, nil, nil, nil, nil, nil, nil
@@ -1071,6 +1124,65 @@ local function main()
 	local lastPoke = tick()
 	local wasEnabled = true
 	local wasXmasEnabled = false
+	local wasPresentsEnabled = false
+
+	local function stepPresents()
+		local char = plr.Character
+		local hum = char and char:FindFirstChildOfClass('Humanoid')
+		local root = char and char:FindFirstChild('HumanoidRootPart')
+		if not char or not hum or not root or hum.Health <= 0 then
+			presentStatus = 'waiting character'
+			return
+		end
+		if not collectibleSpawner or not collectibleSpawner.GetNearestAvailable then
+			presentStatus = 'present module unavailable'
+			return
+		end
+		if hum.Sit then
+			hum.Sit = false
+			hum.Jump = true
+			presentStatus = 'dismounting'
+			return
+		end
+
+		local eventId = CONFIG.presentEvent
+		local now = tick()
+
+		if presentsLastPos then
+			if now - (presentsLastAt or 0) < CONFIG.presentHold then
+				return
+			end
+			local okCheck, still = pcall(collectibleSpawner.GetNearestAvailable, eventId, presentsLastPos)
+			if okCheck and (not still or (still - presentsLastPos).Magnitude > 2.5) then
+				presentCollected += 1
+				if presentCollected - (presentsLogCount or 0) >= 25 then
+					presentsLogCount = presentCollected
+					dbg('presents: collected %d (last %.0f,%.0f,%.0f)',
+						presentCollected, presentsLastPos.X, presentsLastPos.Y, presentsLastPos.Z)
+				end
+			end
+			presentsLastPos = nil
+			root = char:FindFirstChild('HumanoidRootPart') or root
+		end
+
+		local okFind, nextPos = pcall(collectibleSpawner.GetNearestAvailable, eventId, root.Position)
+		if not okFind or not nextPos then
+			presentStatus = 'no presents available, waiting respawn'
+			return
+		end
+		if not alive() then return end
+
+		pcall(function() tpGuard.AuthorizeNextTeleport() end)
+		char:PivotTo(CFrame.new(nextPos + Vector3.new(0, 2.5, 0)))
+		local moved = char:FindFirstChild('HumanoidRootPart')
+		if moved then
+			moved.AssemblyLinearVelocity = Vector3.zero
+			moved.AssemblyAngularVelocity = Vector3.zero
+		end
+		presentsLastPos = nextPos
+		presentsLastAt = now
+		presentStatus = ('tp present %.0f, %.0f [%d]'):format(nextPos.X, nextPos.Z, presentCollected)
+	end
 
 	local function getSantaPad()
 		local node = workspace
@@ -1465,7 +1577,37 @@ local function main()
 				sells, fails, math.deg(tpYaw), dismounts)
 		end
 
-		if christmasEnabled then
+		if presentsEnabled then
+			if not wasPresentsEnabled then
+				wasPresentsEnabled = true
+				wasEnabled = false
+				wasXmasEnabled = false
+				resetPresents()
+				resetXmasAir()
+				reset()
+				clearHover()
+				lastChar = nil
+				jobAt, spawnAt, trailerAt, retryAt = nil, nil, nil, nil
+				xaNextStartAt, xaNoStateAt, xaEndAt, xaDespawnAt, xaSpawnAt = nil, nil, nil, nil, nil
+				presentCollected = 0
+				presentsLogCount = 0
+				presentStatus = 'starting present hunt'
+				dbg('presents: start event=%s', CONFIG.presentEvent)
+			end
+
+			local ok, err = pcall(stepPresents)
+			if not ok then
+				resetPresents()
+				log('present loop error: %s', tostring(err))
+				task.wait(0.5)
+			end
+		elseif christmasEnabled then
+			if wasPresentsEnabled then
+				wasPresentsEnabled = false
+				resetPresents()
+				presentStatus = 'idle'
+				wasEnabled = false
+			end
 			if not wasXmasEnabled then
 				wasXmasEnabled = true
 				wasEnabled = false
@@ -1484,6 +1626,12 @@ local function main()
 				task.wait(1)
 			end
 		elseif farmEnabled then
+			if wasPresentsEnabled then
+				wasPresentsEnabled = false
+				resetPresents()
+				presentStatus = 'idle'
+				wasEnabled = false
+			end
 			if wasXmasEnabled then
 				wasXmasEnabled = false
 				wasEnabled = false
@@ -1539,6 +1687,15 @@ local function main()
 			end
 		else
 			wasXmasEnabled = false
+			if wasPresentsEnabled then
+				wasPresentsEnabled = false
+				resetPresents()
+				presentStatus = 'idle'
+				wasEnabled = false
+				reset()
+				clearHover()
+				jobAt, spawnAt, trailerAt, retryAt = nil, nil, nil, nil
+			end
 			if wasEnabled then
 				wasEnabled = false
 				reset()
