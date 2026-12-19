@@ -11,6 +11,7 @@ local CONFIG = {
 	jobTier = 'HighRisk',
 	-- The farm always spawns this exact truck and never any other vehicle.
 	truckId = 'Ford-LTL9000-1989',
+	aircraftId = 'Swift-Crestline-2026',
 	stallRecover = 120,
 	noJobRecover = 60,
 	stateRecover = 15,
@@ -18,6 +19,10 @@ local CONFIG = {
 	rescanDelay = 5,
 	spawnRetry = 10,
 	trailerRetry = 4,
+	airSpawnRetry = 4,
+	airStartRetry = 3,
+	airCutoffMargin = 8,
+	santaPadPos = Vector3.new(-2980, 25, 14525),
 }
 
 if getgenv().DEFarmHud then
@@ -167,6 +172,19 @@ getgenv().DEFarmSetEnabled = function(value)
 	farmEnabled = not not value
 end
 
+local christmasEnabled = false
+local xmasStatus = 'idle'
+local xmasCutoffMargin = CONFIG.airCutoffMargin
+local xmasDelivered = 0
+
+getgenv().DEChristmasSetEnabled = function(value)
+	christmasEnabled = not not value
+end
+
+getgenv().DEChristmasStop = function()
+	christmasEnabled = false
+end
+
 local function startHud()
 	local ok, Fluent = pcall(function()
 		return loadstring(game:HttpGet('https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua'))()
@@ -203,6 +221,24 @@ local function startHud()
 	local moneyRow = Tab:AddParagraph({ Title = '+ 0 $', Content = 'money earned' })
 	local timeRow = Tab:AddParagraph({ Title = '00:00', Content = 'session time' })
 	local lastMoney, lastTime, lastWrite = '', '', 0
+
+	local XmasTab = Window:AddTab({ Title = 'Christmas', Icon = 'gift' })
+
+	XmasTab:AddToggle(1, {
+		Title = "Santa's Helper autofarm",
+		Default = false,
+		Callback = function(value)
+			if type(value) == 'boolean' then
+				getgenv().DEChristmasSetEnabled(value)
+			end
+		end,
+	})
+
+	local xmasStatusRow = XmasTab:AddParagraph({ Title = 'idle', Content = 'Santa helper status' })
+	local xmasMoneyRow = XmasTab:AddParagraph({ Title = '+ 0 $', Content = 'air money earned' })
+	local xmasTimeRow = XmasTab:AddParagraph({ Title = '00:00', Content = 'air session time' })
+	local xmasCashBase, xmasSessionStart, xmasWasEnabled
+	local xmasLastStatus, xmasLastMoney, xmasLastTime = '', '', ''
 
 	pcall(function() Window:SelectTab(1) end)
 
@@ -241,6 +277,43 @@ local function startHud()
 			lastTime = timeText
 			timeRow.TitleLabel.Text = timeText
 		end
+
+		pcall(function()
+			if not xmasStatusRow.Frame.Parent then return end
+			if christmasEnabled and not xmasWasEnabled then
+				xmasWasEnabled = true
+				xmasCashBase = readCash()
+				xmasSessionStart = tick()
+			elseif not christmasEnabled then
+				xmasWasEnabled = false
+			end
+
+			if xmasStatus ~= xmasLastStatus then
+				xmasLastStatus = xmasStatus
+				xmasStatusRow.TitleLabel.Text = tostring(xmasStatus)
+				xmasStatusRow.DescLabel.Text = ('air delivered %d | cutoff margin %ds'):format(xmasDelivered, xmasCutoffMargin)
+			end
+
+			if xmasWasEnabled then
+				local xcash = readCash()
+				local xearned = (xcash and xmasCashBase) and (xcash - xmasCashBase) or 0
+				local xelapsed = tick() - (xmasSessionStart or tick())
+				local xmoney = ('%s %s $'):format(xearned < 0 and '-' or '+', fmt(math.abs(xearned)))
+				local xtime = fmtTime(xelapsed)
+				if xmoney ~= xmasLastMoney then
+					xmasLastMoney = xmoney
+					xmasMoneyRow.TitleLabel.Text = xmoney
+					local xdesc = xelapsed > 30
+						and ('air money earned | %s/min'):format(fmt(xearned / (xelapsed / 60)))
+						or 'air money earned'
+					xmasMoneyRow.DescLabel.Text = xdesc
+				end
+				if xtime ~= xmasLastTime then
+					xmasLastTime = xtime
+					xmasTimeRow.TitleLabel.Text = xtime
+				end
+			end
+		end)
 	end
 end
 
@@ -248,7 +321,7 @@ local updateHud
 
 local function main()
 	local delivery, deliveryUtil, vehicles, vehicleUtil, towablesUtil, towables
-	local towablesData, vehicleData, tpGuard
+	local towablesData, vehicleData, tpGuard, airRunwayUtil, aircraftGroundUtil
 
 	do
 		local ok, err = pcall(function()
@@ -261,6 +334,8 @@ local function main()
 			towablesData = requireRS('Modules.Shared.DataManager.Data.TowablesData')
 			vehicleData = requireRS('Modules.Shared.DataManager.Data.VehicleData')
 			tpGuard = requireRS('Modules.Client.Exploit.VehicleTeleportDetectionController')
+			airRunwayUtil = requireRS('Modules.Shared.Jobs.Delivery.AirRunwayUtil')
+			aircraftGroundUtil = requireRS('Modules.Shared.Vehicles.AircraftGroundUtil')
 		end)
 		if not ok then
 			warn('[farm] modules: ' .. tostring(err))
@@ -324,6 +399,17 @@ local function main()
 	local dropTarget, dropStart, dropItems, dropDropping, dropArrived, dropRotations
 	local dropLocName, dropFailures, dropFires = nil, 0, 0
 	local dismounts = 0
+
+	-- Santa's Helper (Air) state, kept separate from the truck loop.
+	local xaPlanId, xaPhase, xaLastTpKey, xaLastTpAt, xaPickTpAt, xaDropTpAt, xaHoldAt
+	local xaDropReadyPlan
+	local xaStartReqs, xaNextStartAt, xaNoStateAt, xaEndAt, xaDespawnAt, xaSpawnAt
+	local xaPlanLogAt = 0
+
+	local function resetXmasAir()
+		xaPlanId, xaPhase, xaLastTpKey, xaLastTpAt, xaPickTpAt, xaDropTpAt, xaHoldAt = nil, nil, nil, nil, nil, nil, nil
+		xaDropReadyPlan = nil
+	end
 
 	local function reset()
 		curTarget, curLoc, curPhase, lastTick, lastFire, progressAt, lastTp, lastState =
@@ -660,6 +746,19 @@ local function main()
 	end)
 
 	local completed = RS.Remotes.DeliveryCompleted.OnClientEvent:Connect(function(result)
+		if result and result.DeliveryTypeId and tostring(result.DeliveryTypeId):sub(1, 3) == 'Air' then
+			if result.BelowMinCutoff then
+				xmasCutoffMargin = math.min(xmasCutoffMargin + 8, 60)
+				dbg('air completion BELOW CUTOFF: type=%s items=%s elapsed=%.1f margin->%d',
+					tostring(result.DeliveryTypeId), tostring(result.ItemsDelivered),
+					tonumber(result.TimeElapsed) or 0, xmasCutoffMargin)
+			elseif not result.FailureReason then
+				xmasDelivered += 1
+				dbg('air delivered #%d: type=%s items=%s reward=%s elapsed=%.1f',
+					xmasDelivered, tostring(result.DeliveryTypeId), tostring(result.ItemsDelivered),
+					tostring(result.CashReward), tonumber(result.TimeElapsed) or 0)
+			end
+		end
 		if result and result.FailureReason then
 			log('delivery failed: %s', tostring(result.FailureReason))
 			dbg('delivery failed: reason=%s accepted=%s items=%s',
@@ -971,6 +1070,317 @@ local function main()
 	local noJobSince = tick()
 	local lastPoke = tick()
 	local wasEnabled = true
+	local wasXmasEnabled = false
+
+	local function getSantaPad()
+		local node = workspace
+		for _, name in ipairs({ 'Game', 'Jobs', 'Delivery', 'DeliveryLocations', 'AirDeliveryLocation_Main', 'SantasHelperPad_Main' }) do
+			node = node and node:FindFirstChild(name)
+		end
+		if not node then return nil end
+		if node:IsA('BasePart') then return node end
+		return node:FindFirstChildWhichIsA('BasePart', true)
+	end
+
+	local function airMinCutoff(state)
+		local cutoffT = 0
+		pcall(function()
+			if deliveryUtil.GetTypeMinCutoff then
+				cutoffT = tonumber(deliveryUtil.GetTypeMinCutoff(state.DeliveryTypeId)) or 0
+			end
+		end)
+		if cutoffT <= 0 then cutoffT = 20 end
+		return cutoffT
+	end
+
+	-- Cutoff timer only runs while the aircraft is outside the pickup zone.
+	-- Park at a point well clear of both zones so the server counts the wait.
+	local function airHoldPoint(pp, dp)
+		local mid = Vector3.new((pp.X + dp.X) * 0.5, 0, (pp.Z + dp.Z) * 0.5)
+		local dx, dz = dp.X - pp.X, dp.Z - pp.Z
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist < 1 then dist = 1 end
+		local px, pz = -dz / dist, dx / dist
+		local function far(x, z)
+			return Vector2.new(x - pp.X, z - pp.Z).Magnitude > 5500
+				and Vector2.new(x - dp.X, z - dp.Z).Magnitude > 5500
+		end
+		local x, z = mid.X, mid.Z
+		if not far(x, z) then
+			local need = math.max(7000, dist * 0.35)
+			x, z = mid.X + px * need, mid.Z + pz * need
+			if not far(x, z) then
+				x, z = mid.X - px * need, mid.Z - pz * need
+			end
+		end
+		return Vector3.new(x, math.max(pp.Y, dp.Y), z)
+	end
+
+	local function airTp(model, weight, target)
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = { model }
+		if plr.Character then table.insert(ignore, plr.Character) end
+		rp.FilterDescendantsInstances = ignore
+		local hit = workspace:Raycast(target + Vector3.new(0, 120, 0), Vector3.new(0, -400, 0), rp)
+		local groundY = hit and hit.Position.Y or target.Y
+		local resting = 0
+		pcall(function()
+			local h = aircraftGroundUtil.GetRestingHeight(model, weight)
+			if type(h) == 'number' then resting = h end
+		end)
+		local dest = Vector3.new(target.X, groundY + resting + 0.3, target.Z)
+		pcall(function() tpGuard.AuthorizeNextTeleport() end)
+		model.PrimaryPart = weight
+		model:SetPrimaryPartCFrame(CFrame.new(dest))
+		for _, v in ipairs(model:GetDescendants()) do
+			if v:IsA('BasePart') then
+				v.Anchored = false
+				v.AssemblyLinearVelocity = Vector3.zero
+				v.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+		return dest
+	end
+
+	local function stepChristmas()
+		local char = plr.Character
+		local hrp = char and char:FindFirstChild('HumanoidRootPart')
+		local hum = char and char:FindFirstChildOfClass('Humanoid')
+		if not char or not hrp or not hum or hum.Health <= 0 then
+			resetXmasAir()
+			xmasStatus = 'no character'
+			return
+		end
+
+		local jobId = plr:GetAttribute('JobId')
+		local state = delivery.GetCurrentDeliveryState()
+
+		if jobId ~= 'Delivery' then
+			if jobId ~= nil then
+				if tick() - (xaEndAt or 0) > 3 then
+					xaEndAt = tick()
+					if hum.SeatPart then
+						hum.Sit = false
+						hum.Jump = true
+					end
+					RS.Remotes.RequestEndJobSession:FireServer('autoRecover')
+					dbg('air: ending other job %s', tostring(jobId))
+				end
+				xmasStatus = 'ending current job'
+				return
+			end
+			if tick() >= (xaNextStartAt or 0) then
+				xaNextStartAt = tick() + CONFIG.airStartRetry
+				xaStartReqs = (xaStartReqs or 0) + 1
+				if hum.SeatPart then
+					hum.Sit = false
+					hum.Jump = true
+					task.wait(0.2)
+				end
+				local pad = getSantaPad()
+				if not pad then
+					local ch = plr.Character
+					if ch then ch:PivotTo(CFrame.new(CONFIG.santaPadPos)) end
+					for _ = 1, 15 do
+						task.wait(0.15)
+						pad = getSantaPad()
+						if pad then break end
+					end
+				end
+				local ch = plr.Character
+				if not ch then return end
+				local pos = pad and (pad.Position + Vector3.new(0, 4, 0)) or CONFIG.santaPadPos
+				ch:PivotTo(CFrame.new(pos))
+				local h2 = ch:FindFirstChild('HumanoidRootPart')
+				if h2 then
+					h2.AssemblyLinearVelocity = Vector3.zero
+					h2.AssemblyAngularVelocity = Vector3.zero
+				end
+				task.wait(0.35)
+				RS.Remotes.RequestStartJobSession:FireServer('Delivery', 'jobPad', 'Air')
+				dbg('air: start requested #%d pad=%s', xaStartReqs, tostring(pad ~= nil))
+			end
+			xmasStatus = 'starting Air job'
+			return
+		end
+
+		if state and tostring(state.DeliveryMode) ~= 'Air' then
+			if hum.SeatPart then
+				hum.Sit = false
+				hum.Jump = true
+			end
+			if tick() - (xaEndAt or 0) > 2 then
+				xaEndAt = tick()
+				RS.Remotes.RequestEndJobSession:FireServer('autoRecover')
+				dbg('air: ending non-air delivery job')
+			end
+			xmasStatus = 'ending truck job'
+			return
+		end
+
+		if not state then
+			xaNoStateAt = xaNoStateAt or tick()
+			if tick() - xaNoStateAt > CONFIG.stateRecover then
+				xaNoStateAt = nil
+				xaNextStartAt = tick() + 2
+				if hum.SeatPart then
+					hum.Sit = false
+					hum.Jump = true
+				end
+				RS.Remotes.RequestEndJobSession:FireServer('stateLost')
+				dbg('air: no state for %ds, restarting job', CONFIG.stateRecover)
+			end
+			xmasStatus = 'waiting delivery state'
+			return
+		end
+		xaNoStateAt = nil
+
+		if tostring(state.DeliveryMode) ~= 'Air' then
+			xmasStatus = 'waiting Air mode'
+			return
+		end
+
+		local model = vehicleUtil.GetPlayerSpawnedVehicle(plr)
+		local carType = model and model:FindFirstChild('CarType')
+		if model and (not carType or carType.Value ~= CONFIG.aircraftId) then
+			if tick() - (xaDespawnAt or 0) > 2 then
+				xaDespawnAt = tick()
+				pcall(function() vehicles.DespawnVehicle() end)
+				dbg('air: despawn other vehicle %s', tostring(carType and carType.Value))
+			end
+			xmasStatus = 'swapping aircraft'
+			return
+		end
+		if not model then
+			if hum.SeatPart then
+				hum.Sit = false
+				hum.Jump = true
+			end
+			if tick() - (xaSpawnAt or 0) > CONFIG.airSpawnRetry then
+				xaSpawnAt = tick()
+				RS.Remotes.VehicleEvent:FireServer('Spawn', CONFIG.aircraftId)
+				dbg('air: spawn %s requested', CONFIG.aircraftId)
+			end
+			xmasStatus = 'spawning aircraft'
+			return
+		end
+		xaDespawnAt, xaSpawnAt = nil, nil
+
+		local weight = model:FindFirstChild('Weight')
+		if not weight then
+			xmasStatus = 'aircraft missing weight'
+			return
+		end
+		local seat = model:FindFirstChild('VehicleSeat', true) or model:FindFirstChildWhichIsA('VehicleSeat', true)
+		if not hum.SeatPart or not hum.SeatPart:IsDescendantOf(model) then
+			if seat and not seat.Occupant then
+				pcall(function() seat:Sit(hum) end)
+				dbg('air: seated in aircraft')
+			end
+			xmasStatus = 'seating aircraft'
+			return
+		end
+
+		local now = workspace:GetServerTimeNow()
+		local planId = state.PlanId
+		local carried = state.ItemsCarried or 0
+		local cap = state.MaxCapacity or 4
+		local dropping = state.IsDropping == true
+		local collecting = state.IsCollecting == true
+
+		if planId ~= xaPlanId then
+			xaPlanId = planId
+			xaPhase = nil
+			xaLastTpKey, xaPickTpAt, xaDropTpAt, xaHoldAt = nil, nil, nil, nil
+			xaDropReadyPlan = nil
+			dbg('air: plan=%s type=%s pickup=%s drop=%s', tostring(planId),
+				tostring(state.DeliveryTypeId),
+				tostring(state.AirPickup and state.AirPickup.DisplayName),
+				tostring(state.AirDropoff and state.AirDropoff.DisplayName))
+		end
+
+		if not state.AirPickup or not state.AirDropoff then
+			xmasStatus = 'waiting route data'
+			return
+		end
+
+		local cutoffWait = airMinCutoff(state) + xmasCutoffMargin
+		local pickPos = airRunwayUtil.GetTargetPosition(state.AirPickup, false)
+		local dropPos = airRunwayUtil.GetTargetPosition(state.AirDropoff, true)
+
+		if dropping or xaDropReadyPlan == planId then
+			xaPhase = 'drop'
+		elseif carried >= cap then
+			xaPhase = 'away'
+		else
+			xaPhase = 'pickup'
+		end
+
+		if xaPhase == 'pickup' then
+			local key = ('pickup|%s'):format(tostring(planId))
+			local needTp = xaLastTpKey ~= key
+			if not needTp and carried < cap and not collecting and now - (xaPickTpAt or 0) > 3 then
+				needTp = true
+			end
+			if needTp and now - (xaLastTpAt or 0) > 1.5 then
+				local dest = airTp(model, weight, pickPos)
+				xaLastTpKey = key
+				xaPickTpAt = now
+				xaLastTpAt = now
+				dbg('air: tp pickup plan=%s dest=(%.0f,%.0f,%.0f) %s',
+					tostring(planId), dest.X, dest.Y, dest.Z,
+					tostring(state.AirPickup.DisplayName))
+			end
+			xmasStatus = ('loading %d/%d'):format(carried, cap)
+			return
+		end
+
+		if xaPhase == 'away' then
+			local key = ('away|%s'):format(tostring(planId))
+			if xaLastTpKey ~= key then
+				if now - (xaLastTpAt or 0) > 1.5 then
+					local hold = airHoldPoint(pickPos, dropPos)
+					local dest = airTp(model, weight, hold)
+					xaLastTpKey = key
+					xaHoldAt = now
+					xaLastTpAt = now
+					dbg('air: tp hold plan=%s carried=%d/%d dest=(%.0f,%.0f,%.0f) cutoff=%d',
+						tostring(planId), carried, cap, dest.X, dest.Y, dest.Z, cutoffWait)
+				end
+				xmasStatus = 'leaving pickup zone'
+				return
+			end
+			local heldFor = now - (xaHoldAt or now)
+			if heldFor < cutoffWait then
+				xmasStatus = ('holding cutoff %ds'):format(math.ceil(cutoffWait - heldFor))
+				return
+			end
+			xaDropReadyPlan = planId
+			xaPhase = 'drop'
+		end
+
+		if xaPhase == 'drop' then
+			local key = ('drop|%s'):format(tostring(planId))
+			local needTp = xaLastTpKey ~= key
+			if not needTp and not dropping and carried > 0 and now - (xaDropTpAt or 0) > 4 then
+				needTp = true
+			end
+			if needTp and now - (xaLastTpAt or 0) > 1.5 then
+				local dest = airTp(model, weight, dropPos)
+				xaLastTpKey = key
+				xaDropTpAt = now
+				xaLastTpAt = now
+				dbg('air: tp drop plan=%s el=%.1f dest=(%.0f,%.0f,%.0f) %s',
+					tostring(planId), now - (state.DeliveryStartTime or now), dest.X, dest.Y, dest.Z,
+					tostring(state.AirDropoff.DisplayName))
+			end
+			xmasStatus = dropping
+				and ('dropping %d/%d'):format(state.ItemsDropped or 0, carried)
+				or ('drop zone %d/%d'):format(carried, cap)
+			return
+		end
+	end
 
 	while alive() and task.wait(0.1) do
 		if updateHud then
@@ -994,7 +1404,35 @@ local function main()
 				sells, fails, math.deg(tpYaw), dismounts)
 		end
 
-		if farmEnabled then
+		if christmasEnabled then
+			if not wasXmasEnabled then
+				wasXmasEnabled = true
+				wasEnabled = false
+				resetXmasAir()
+				reset()
+				clearHover()
+				lastChar = nil
+				jobAt, spawnAt, trailerAt, retryAt = nil, nil, nil, nil
+				xaNextStartAt, xaNoStateAt, xaEndAt, xaDespawnAt, xaSpawnAt = nil, nil, nil, nil, nil
+			end
+
+			local ok, err = pcall(stepChristmas)
+			if not ok then
+				resetXmasAir()
+				log('air loop error: %s', tostring(err))
+				task.wait(1)
+			end
+		elseif farmEnabled then
+			if wasXmasEnabled then
+				wasXmasEnabled = false
+				wasEnabled = false
+				resetXmasAir()
+				reset()
+				clearHover()
+				lastChar = nil
+				jobAt, spawnAt, trailerAt, retryAt = nil, nil, nil, nil
+				noJobSince, lastGoodAt, lastPoke = tick(), tick(), tick()
+			end
 			if not wasEnabled then
 				wasEnabled = true
 				reset()
@@ -1039,6 +1477,7 @@ local function main()
 				task.wait(2)
 			end
 		else
+			wasXmasEnabled = false
 			if wasEnabled then
 				wasEnabled = false
 				reset()
