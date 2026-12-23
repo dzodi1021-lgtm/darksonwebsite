@@ -954,7 +954,8 @@ local function createWindow(opts)
 
         local grid = Instance.new("UIGridLayout")
         grid.Name = "Grid"
-        grid.CellSize = UDim2.new(1 / columns, -gap + gap / columns, 0, cellHeight)
+        -- Scale slightly under 1/columns: float rounding of 1/3 pushes the row 1px over and wraps to fewer columns.
+        grid.CellSize = UDim2.new((1 / columns) * 0.998, -gap + gap / columns, 0, cellHeight)
         grid.CellPadding = UDim2.fromOffset(gap, gap)
         grid.SortOrder = Enum.SortOrder.LayoutOrder
         grid.FillDirectionMaxCells = columns
