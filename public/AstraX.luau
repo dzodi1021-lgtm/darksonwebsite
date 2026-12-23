@@ -174,10 +174,11 @@ end
 
 local function roundToStep(value, min, step)
     if step <= 0 then return value end
-    local steps = math.floor((value - min) / step + 0.5)
-    local snapped = min + steps * step
+    local snapped = math.floor(value / step + 0.5) * step
     local mult = 10 ^ decimalsOf(step)
-    return math.round(snapped * mult) / mult
+    snapped = math.round(snapped * mult) / mult
+    if snapped < min then snapped = min end
+    return snapped
 end
 
 -- ---------------------------------------------------------------------------
@@ -314,6 +315,22 @@ local function createWindow(opts)
         return row
     end
 
+    local function descriptionInfo(desc)
+        if type(desc) ~= "string" or desc == "" then return nil, 0 end
+        local measured = TextService:GetTextSize(desc, 11, FONT.regular, Vector2.new(210, 1000))
+        local lines = math.clamp(math.ceil(measured.Y / 14), 1, 8)
+        return desc, lines * 14
+    end
+
+    local function addDescription(row, desc, descH, rightPad)
+        if not desc then return end
+        local label = text(row, desc, UDim2.fromOffset(0, 19), UDim2.new(1, -(rightPad or 4), 0, descH), 11, C.muted, FONT.regular)
+        label.Name = "Description"
+        label.TextWrapped = true
+        label.TextYAlignment = Enum.TextYAlignment.Top
+        label.TextTruncate = Enum.TextTruncate.AtEnd
+    end
+
     -- Controls ---------------------------------------------------------------
 
     local function addToggle(sub, opts2)
@@ -327,10 +344,12 @@ local function createWindow(opts)
             state = AstraX.Flags[flag] == true
         end
         if flag then AstraX.Flags[flag] = state end
+        local desc, descH = descriptionInfo(o.Description)
 
-        local row = nextRow(sub, 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 24), 13, C.text, FONT.medium)
-        local sw = box("Switch", row, UDim2.new(1, -31, 0, 5), UDim2.fromOffset(30, 16), state and C.blue or C.track)
+        local row = nextRow(sub, desc and (26 + descH) or 28)
+        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, 42)
+        local sw = box("Switch", row, UDim2.new(1, -31, 0, 6), UDim2.fromOffset(30, 16), state and C.blue or C.track)
         round(sw, 8)
         local knob = box("Knob", sw, UDim2.fromOffset(state and 16 or 3, 3), UDim2.fromOffset(10, 10), C.text)
         round(knob, 5)
@@ -399,12 +418,15 @@ local function createWindow(opts)
         local value = normalize(flag and AstraX.Flags[flag] or o.Default or min)
         if flag then AstraX.Flags[flag] = value end
 
-        local row = nextRow(sub, 42)
-        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 24), 13, C.text, FONT.medium)
-        local read = text(row, formatValue(value), UDim2.new(1, -40, 0, 0), UDim2.fromOffset(40, 24), 11, C.muted, FONT.medium)
+        local desc, descH = descriptionInfo(o.Description)
+        local trackY = desc and (30 + descH) or 23
+        local row = nextRow(sub, trackY + 19)
+        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, 4)
+        local read = text(row, formatValue(value), UDim2.new(1, -40, 0, 0), UDim2.fromOffset(40, 18), 11, C.muted, FONT.medium)
         read.TextXAlignment = Enum.TextXAlignment.Right
 
-        local area = hit(row, UDim2.fromOffset(0, 23), UDim2.new(1, 0, 0, 17))
+        local area = hit(row, UDim2.fromOffset(0, trackY - 5), UDim2.new(1, 0, 0, 22))
         local track = box("Track", area, UDim2.new(0, 0, 0.5, -2), UDim2.new(1, 0, 0, 3), C.track)
         round(track, 2)
         local fill = box("Fill", track, UDim2.new(), UDim2.fromScale(0, 1), C.blue)
@@ -476,9 +498,11 @@ local function createWindow(opts)
             for _, fn in ipairs(listeners) do safeCall(fn, current) end
         end
 
-        local row = nextRow(sub, 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -118, 0, 24), 13, C.text, FONT.medium)
-        local trigger = hit(row, UDim2.new(1, -112, 0, 1), UDim2.fromOffset(112, 25))
+        local desc, descH = descriptionInfo(o.Description)
+        local row = nextRow(sub, desc and (descH + 34) or 28)
+        text(row, name, UDim2.new(), UDim2.new(1, -118, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, 118)
+        local trigger = hit(row, desc and UDim2.new(1, -112, 0, descH + 8) or UDim2.new(1, -112, 0, 1), UDim2.fromOffset(112, 25))
         trigger.BackgroundTransparency = 0
         trigger.BackgroundColor3 = C.track
         trigger.BorderSizePixel = 0
@@ -521,18 +545,42 @@ local function createWindow(opts)
                 end
             end)
             local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
-            local height = #options * 28 + 8
-            local x = math.clamp(anchor.X, 0, math.max(0, overlay.AbsoluteSize.X - 112))
+            local overlayW, overlayH = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
+            local popupW = 112
+            if overlayW > 40 then popupW = math.clamp(math.floor(overlayW * 0.62), 112, 340) end
+            local fullHeight = #options * 28 + 8
+            local height = fullHeight
+            local scrollable = false
+            if overlayH > 60 and fullHeight > overlayH - 16 then
+                height = math.max(84, overlayH - 16)
+                scrollable = true
+            end
+            local x = math.clamp(anchor.X, 0, math.max(0, overlayW - popupW))
             local top = anchor.Y + trigger.AbsoluteSize.Y + 4
-            if top + height > overlay.AbsoluteSize.Y then
+            if top + height > overlayH then
                 top = math.max(0, anchor.Y - height - 4)
             end
-            local popup = box("Options", overlay, UDim2.fromOffset(x, top), UDim2.fromOffset(112, height), C.header)
+            local popup = box("Options", overlay, UDim2.fromOffset(x, top), UDim2.fromOffset(popupW, height), C.header)
             popup.ZIndex = 82
             round(popup, 6)
             local edge = Instance.new("UIStroke")
             edge.Color = C.line
             edge.Parent = popup
+            local listParent = popup
+            if scrollable then
+                local list = Instance.new("ScrollingFrame")
+                list.Name = "List"
+                list.BackgroundTransparency = 1
+                list.BorderSizePixel = 0
+                list.Position = UDim2.fromOffset(0, 4)
+                list.Size = UDim2.new(1, 0, 1, -8)
+                list.CanvasSize = UDim2.new(0, 0, 0, #options * 28)
+                list.ScrollBarThickness = 3
+                list.ScrollBarImageColor3 = C.blue
+                list.ZIndex = 83
+                list.Parent = popup
+                listParent = list
+            end
             for index, option in ipairs(options) do
                 local item = Instance.new("TextButton")
                 item.Name = option
@@ -544,10 +592,11 @@ local function createWindow(opts)
                 item.BorderSizePixel = 0
                 item.AutoButtonColor = false
                 item.TextXAlignment = Enum.TextXAlignment.Left
-                item.Position = UDim2.fromOffset(4, 4 + (index - 1) * 28)
+                item.TextTruncate = Enum.TextTruncate.AtEnd
+                item.Position = UDim2.fromOffset(4, (scrollable and 0 or 4) + (index - 1) * 28)
                 item.Size = UDim2.new(1, -8, 0, 26)
                 item.ZIndex = 83
-                item.Parent = popup
+                item.Parent = listParent
                 round(item, 4)
                 item.MouseEnter:Connect(function()
                     item.BackgroundColor3 = C.selected
@@ -570,9 +619,11 @@ local function createWindow(opts)
     local function addButton(sub, opts2)
         local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
         local name = tostring(o.Name or "Button")
-        local row = nextRow(sub, 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -118, 0, 24), 13, C.text, FONT.medium)
-        local button = hit(row, UDim2.new(1, -64, 0, 1), UDim2.fromOffset(64, 25))
+        local desc, descH = descriptionInfo(o.Description)
+        local row = nextRow(sub, desc and (descH + 32) or 28)
+        text(row, name, UDim2.new(), UDim2.new(1, -76, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, 76)
+        local button = hit(row, UDim2.new(1, -64, 0, desc and descH + 7 or 1), UDim2.fromOffset(64, 25))
         button.Text = tostring(o.Text or "Run")
         button.Font = FONT.medium
         button.TextSize = 12
@@ -592,16 +643,80 @@ local function createWindow(opts)
         return control
     end
 
+    local function addInput(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
+        local name = tostring(o.Name or "Input")
+        local flag = o.Flag
+        local listeners = {}
+        if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
+        local value = o.Default ~= nil and tostring(o.Default) or ""
+        if flag and AstraX.Flags[flag] ~= nil then value = tostring(AstraX.Flags[flag]) end
+        if flag then AstraX.Flags[flag] = value end
+        local desc, descH = descriptionInfo(o.Description)
+        local row = nextRow(sub, desc and (descH + 52) or 30)
+        text(row, name, UDim2.new(), UDim2.new(1, -158, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, 158)
+        local holder = box("InputBg", row, UDim2.new(1, -148, 0, desc and (descH + 24) or 3), UDim2.fromOffset(148, 24), C.track)
+        round(holder, 5)
+        local tb = Instance.new("TextBox")
+        tb.Name = "Input"
+        tb.Text = value
+        tb.PlaceholderText = tostring(o.Placeholder or "")
+        tb.PlaceholderColor3 = C.muted
+        tb.ClearTextOnFocus = false
+        tb.Font = FONT.medium
+        tb.TextSize = 12
+        tb.TextColor3 = C.text
+        tb.TextXAlignment = Enum.TextXAlignment.Left
+        tb.BackgroundTransparency = 1
+        tb.BorderSizePixel = 0
+        tb.Position = UDim2.fromOffset(8, 0)
+        tb.Size = UDim2.new(1, -16, 1, 0)
+        tb.Parent = holder
+
+        local control = {}
+        local function fire()
+            for _, fn in ipairs(listeners) do safeCall(fn, value) end
+        end
+        local function commit()
+            local nextValue = tostring(tb.Text or "")
+            if nextValue == value then return end
+            value = nextValue
+            if flag then AstraX.Flags[flag] = value end
+            fire()
+        end
+        tb.FocusLost:Connect(commit)
+        function control:Set(nextValue, silent)
+            nextValue = tostring(nextValue or "")
+            if nextValue == value then return self end
+            value = nextValue
+            if flag then AstraX.Flags[flag] = value end
+            tb.Text = value
+            if not silent then fire() end
+            return self
+        end
+        function control:Get() return value end
+        function control:OnChanged(fn)
+            if type(fn) == "function" then table.insert(listeners, fn) end
+            return self
+        end
+        function control:SetVisible(visible) row.Visible = visible == true; return self end
+        return control
+    end
+
     local function addParagraph(sub, opts2)
         local o = type(opts2) == "table" and opts2 or { Content = tostring(opts2 or "") }
         local paragraphTitle = o.Title and tostring(o.Title) or nil
         local content = tostring(o.Content or o.Text or "")
-        local card = box("Paragraph", sub.columns[1], UDim2.new(), UDim2.new(1, 0, 0, 20), C.panel)
+        local card = box("Paragraph", pickColumn(sub), UDim2.new(), UDim2.new(1, 0, 0, 20), C.panel)
         round(card, 5)
         local y = 10
         if paragraphTitle and paragraphTitle ~= "" then
-            text(card, string.upper(paragraphTitle), UDim2.fromOffset(10, 0), UDim2.new(1, -20, 0, 30), 12, C.text, FONT.bold)
-            box("Line", card, UDim2.fromOffset(10, 29), UDim2.new(1, -20, 0, 1), C.line)
+            local titleLabel = text(card, string.upper(paragraphTitle), UDim2.fromOffset(10, 0), UDim2.new(1, -20, 0, 30), 12, C.text, FONT.bold)
+            titleLabel.Name = "Title"
+            titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+            local line = box("Line", card, UDim2.fromOffset(10, 29), UDim2.new(1, -20, 0, 1), C.line)
+            line.Name = "ParagraphLine"
             y = 38
         end
         local label = Instance.new("TextLabel")
@@ -766,6 +881,7 @@ local function createWindow(opts)
         function tab:CreateSlider(options) return addSlider(defaultSub(self), options) end
         function tab:CreateDropdown(options) return addDropdown(defaultSub(self), options) end
         function tab:CreateButton(options) return addButton(defaultSub(self), options) end
+        function tab:CreateInput(options) return addInput(defaultSub(self), options) end
         function tab:CreateParagraph(options) return addParagraph(defaultSub(self), options) end
         return tab
     end
@@ -1114,6 +1230,7 @@ local function createWindow(opts)
     function window:CreateSlider(options) return targetTab():CreateSlider(options) end
     function window:CreateDropdown(options) return targetTab():CreateDropdown(options) end
     function window:CreateButton(options) return targetTab():CreateButton(options) end
+    function window:CreateInput(options) return targetTab():CreateInput(options) end
     function window:CreateParagraph(options) return targetTab():CreateParagraph(options) end
     function window:SetVisible(open) setOpen(open == true) end
     function window:IsVisible() return win.Visible end
@@ -1125,6 +1242,7 @@ local function createWindow(opts)
         subtitleLabel.Visible = nextSubtitle ~= ""
     end
     window.Gui = gui
+    window.ArrowGui = arrowGui
 
     destroy = function()
         if destroyed then return end
@@ -1184,6 +1302,7 @@ AstraX.CreateToggle = delegate("CreateToggle")
 AstraX.CreateSlider = delegate("CreateSlider")
 AstraX.CreateDropdown = delegate("CreateDropdown")
 AstraX.CreateButton = delegate("CreateButton")
+AstraX.CreateInput = delegate("CreateInput")
 AstraX.CreateParagraph = delegate("CreateParagraph")
 AstraX.SetVisible = delegate("SetVisible")
 
