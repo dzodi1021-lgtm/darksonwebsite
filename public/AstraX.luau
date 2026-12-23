@@ -267,6 +267,7 @@ local function createWindow(opts)
     local navButtons = {}
     local currentTab = nil
     local activeSlider = nil
+    local activeColor = nil
     local drag = nil
     local sizing = nil
     local transitioning = false
@@ -294,11 +295,15 @@ local function createWindow(opts)
     end
 
     local function createSectionCard(sub, name)
-        local card = box(name, pickColumn(sub), UDim2.new(), UDim2.new(1, 0, 0, 32), C.panel)
+        local titled = name ~= nil and tostring(name) ~= ""
+        local card = box(titled and tostring(name) or "Card", pickColumn(sub), UDim2.new(), UDim2.new(1, 0, 0, titled and 32 or 10), C.panel)
         round(card, 5)
-        text(card, string.upper(name), UDim2.fromOffset(10, 0), UDim2.new(1, -20, 0, 30), 12, C.text, FONT.bold)
-        box("Line", card, UDim2.fromOffset(10, 29), UDim2.new(1, -20, 0, 1), C.line)
-        local section = { card = card, sub = sub, y = 32, height = 32 }
+        if titled then
+            text(card, string.upper(tostring(name)), UDim2.fromOffset(10, 0), UDim2.new(1, -20, 0, 30), 12, C.text, FONT.bold)
+            box("Line", card, UDim2.fromOffset(10, 29), UDim2.new(1, -20, 0, 1), C.line)
+        end
+        local top = titled and 32 or 10
+        local section = { card = card, sub = sub, y = top, height = top }
         sub.section = section
         return section
     end
@@ -306,7 +311,7 @@ local function createWindow(opts)
     local function nextRow(sub, height)
         local section = sub.section
         if not section then
-            section = createSectionCard(sub, "General")
+            section = createSectionCard(sub, nil)
         end
         local row = box("Row", section.card, UDim2.fromOffset(10, section.y), UDim2.new(1, -20, 0, height), C.panel)
         section.y = section.y + height
@@ -546,14 +551,18 @@ local function createWindow(opts)
             end)
             local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
             local overlayW, overlayH = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
-            local popupW = 112
-            if overlayW > 40 then popupW = math.clamp(math.floor(overlayW * 0.62), 112, 340) end
+            local triggerW = trigger.AbsoluteSize.X
+            if triggerW < 60 then triggerW = 112 end
+            local popupW = math.clamp(math.floor(triggerW), 112, math.max(112, math.floor(overlayW) - 8))
             local fullHeight = #options * 28 + 8
             local height = fullHeight
             local scrollable = false
-            if overlayH > 60 and fullHeight > overlayH - 16 then
-                height = math.max(84, overlayH - 16)
-                scrollable = true
+            if overlayH > 60 then
+                local maxHeight = math.min(196, math.max(84, overlayH - 16))
+                if fullHeight > maxHeight then
+                    height = maxHeight
+                    scrollable = true
+                end
             end
             local x = math.clamp(anchor.X, 0, math.max(0, overlayW - popupW))
             local top = anchor.Y + trigger.AbsoluteSize.Y + 4
@@ -704,6 +713,223 @@ local function createWindow(opts)
         return control
     end
 
+    local function isColor3(v)
+        if typeof(v) == "Color3" then return true end
+        return type(v) == "table" and type(v.R) == "number" and type(v.G) == "number" and type(v.B) == "number"
+    end
+
+    local function colorToHex(c)
+        if not isColor3(c) then return "#------" end
+        local r = math.clamp(math.floor(c.R * 255 + 0.5), 0, 255)
+        local g = math.clamp(math.floor(c.G * 255 + 0.5), 0, 255)
+        local b = math.clamp(math.floor(c.B * 255 + 0.5), 0, 255)
+        return string.format("#%02X%02X%02X", r, g, b)
+    end
+
+    local function addColorpicker(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
+        local name = tostring(o.Name or "Color")
+        local flag = o.Flag
+        local listeners = {}
+        if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
+        local value = nil
+        if isColor3(o.Default) then value = o.Default end
+        if flag and isColor3(AstraX.Flags[flag]) then value = AstraX.Flags[flag] end
+
+        local row = nextRow(sub, 30)
+        text(row, name, UDim2.new(), UDim2.new(1, -88, 0, 18), 13, C.text, FONT.medium)
+        local trigger = hit(row, UDim2.new(1, -76, 0, 3), UDim2.fromOffset(76, 24))
+        trigger.Name = "ColorTrigger"
+        trigger.BackgroundColor3 = C.track
+        trigger.BackgroundTransparency = 0
+        trigger.BorderSizePixel = 0
+        round(trigger, 5)
+        local preview = box("Preview", trigger, UDim2.fromOffset(3, 3), UDim2.new(1, -6, 1, -6), C.panel)
+        round(preview, 3)
+        local hexLabel = text(trigger, "#------", UDim2.new(), UDim2.fromScale(1, 1), 10, C.text, FONT.medium)
+        hexLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+        local function renderTrigger()
+            if isColor3(value) then
+                preview.BackgroundColor3 = value
+                hexLabel.Text = colorToHex(value)
+                local lum = value.R * 0.299 + value.G * 0.587 + value.B * 0.114
+                hexLabel.TextColor3 = lum > 0.6 and Color3.fromRGB(18, 19, 22) or Color3.fromRGB(245, 246, 250)
+            else
+                preview.BackgroundColor3 = C.panel
+                hexLabel.Text = "#------"
+                hexLabel.TextColor3 = C.muted
+            end
+        end
+        renderTrigger()
+
+        local control = {}
+        local function fire()
+            for _, fn in ipairs(listeners) do safeCall(fn, value) end
+        end
+        local function applyColor(color, silent)
+            value = color
+            if flag then AstraX.Flags[flag] = value end
+            renderTrigger()
+            if not silent then fire() end
+        end
+
+        trigger.Activated:Connect(function()
+            local existing = gui:FindFirstChild("ColorPickerOverlay")
+            if existing then existing:Destroy() end
+            local overlay = box("ColorPickerOverlay", gui, UDim2.new(), UDim2.fromScale(1, 1), C.base)
+            overlay.BackgroundTransparency = 1
+            overlay.ZIndex = 80
+            local outside = hit(overlay, UDim2.new(), UDim2.fromScale(1, 1))
+            outside.ZIndex = 81
+            outside.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    activeColor = nil
+                    overlay:Destroy()
+                end
+            end)
+            local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
+            local ow, oh = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
+            local popupW, popupH = 220, 192
+            local x = math.clamp(anchor.X + trigger.AbsoluteSize.X - popupW, 0, math.max(0, ow - popupW))
+            local top = anchor.Y + trigger.AbsoluteSize.Y + 4
+            if top + popupH > oh then top = math.max(0, anchor.Y - popupH - 4) end
+            local popup = box("ColorPicker", overlay, UDim2.fromOffset(x, top), UDim2.fromOffset(popupW, popupH), C.header)
+            popup.ZIndex = 82
+            round(popup, 6)
+            local edge = Instance.new("UIStroke")
+            edge.Color = C.line
+            edge.Parent = popup
+
+            local h, s, v = 0, 1, 1
+            if isColor3(value) then
+                local hh, ss, vv = value:ToHSV()
+                h, s, v = hh, ss, vv
+            end
+
+            local sv = box("SV", popup, UDim2.fromOffset(12, 12), UDim2.fromOffset(196, 120), Color3.fromRGB(255, 255, 255))
+            sv.ZIndex = 83
+            round(sv, 4)
+            local sat = box("Sat", sv, UDim2.new(), UDim2.fromScale(1, 1), Color3.fromRGB(255, 255, 255))
+            sat.ZIndex = 84
+            round(sat, 4)
+            local satGrad = Instance.new("UIGradient")
+            satGrad.Name = "SatGradient"
+            satGrad.Parent = sat
+            local val = box("Val", sv, UDim2.new(), UDim2.fromScale(1, 1), Color3.fromRGB(0, 0, 0))
+            val.ZIndex = 85
+            round(val, 4)
+            local valGrad = Instance.new("UIGradient")
+            valGrad.Name = "ValGradient"
+            valGrad.Rotation = 90
+            valGrad.Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(1, 0),
+            })
+            valGrad.Parent = val
+            local svMarker = box("SVMarker", sv, UDim2.new(), UDim2.fromOffset(10, 10), Color3.fromRGB(255, 255, 255))
+            svMarker.ZIndex = 86
+            round(svMarker, 5)
+            local markerEdge = Instance.new("UIStroke")
+            markerEdge.Color = C.base
+            markerEdge.Thickness = 1.5
+            markerEdge.Parent = svMarker
+
+            local hue = box("Hue", popup, UDim2.fromOffset(12, 140), UDim2.fromOffset(196, 14), Color3.fromRGB(255, 255, 255))
+            hue.ZIndex = 83
+            round(hue, 4)
+            local hueGrad = Instance.new("UIGradient")
+            hueGrad.Name = "HueGradient"
+            hueGrad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromHSV(0, 1, 1)),
+                ColorSequenceKeypoint.new(1 / 6, Color3.fromHSV(1 / 6, 1, 1)),
+                ColorSequenceKeypoint.new(2 / 6, Color3.fromHSV(2 / 6, 1, 1)),
+                ColorSequenceKeypoint.new(3 / 6, Color3.fromHSV(3 / 6, 1, 1)),
+                ColorSequenceKeypoint.new(4 / 6, Color3.fromHSV(4 / 6, 1, 1)),
+                ColorSequenceKeypoint.new(5 / 6, Color3.fromHSV(5 / 6, 1, 1)),
+                ColorSequenceKeypoint.new(1, Color3.fromHSV(0, 1, 1)),
+            })
+            hueGrad.Parent = hue
+            local hueMarker = box("HueMarker", hue, UDim2.new(), UDim2.fromOffset(5, 20), C.text)
+            hueMarker.ZIndex = 86
+            round(hueMarker, 2)
+
+            local hexText = text(popup, "#------", UDim2.fromOffset(12, 162), UDim2.fromOffset(120, 20), 12, C.text, FONT.medium)
+            hexText.Name = "Hex"
+            hexText.ZIndex = 83
+            local hintText = text(popup, "HSV", UDim2.fromOffset(140, 162), UDim2.fromOffset(68, 20), 10, C.muted, FONT.medium)
+            hintText.TextXAlignment = Enum.TextXAlignment.Right
+            hintText.ZIndex = 83
+
+            local function renderPicker()
+                satGrad.Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+                    ColorSequenceKeypoint.new(1, Color3.fromHSV(h, 1, 1)),
+                })
+                svMarker.Position = UDim2.new(s, -5, 1 - v, -5)
+                hueMarker.Position = UDim2.new(h, -2, 0.5, -10)
+                hexText.Text = isColor3(value) and colorToHex(value) or "#------"
+            end
+            renderPicker()
+
+            local function emit()
+                local c = Color3.fromHSV(h, s, v)
+                applyColor(c, false)
+                renderPicker()
+            end
+            local function svAt(pos)
+                local ap, as = sv.AbsolutePosition, sv.AbsoluteSize
+                s = math.clamp((pos.X - ap.X) / math.max(1, as.X), 0, 1)
+                v = 1 - math.clamp((pos.Y - ap.Y) / math.max(1, as.Y), 0, 1)
+                emit()
+            end
+            local function hueAt(pos)
+                local ap, as = hue.AbsolutePosition, hue.AbsoluteSize
+                h = math.clamp((pos.X - ap.X) / math.max(1, as.X), 0, 0.9999)
+                emit()
+            end
+            local function pointer(input)
+                if input.UserInputType == Enum.UserInputType.Touch then
+                    return Vector2.new(input.Position.X, input.Position.Y)
+                end
+                return UserInputService:GetMouseLocation()
+            end
+            sv.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    activeColor = { input = input, update = svAt }
+                    svAt(pointer(input))
+                end
+            end)
+            hue.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    activeColor = { input = input, update = hueAt }
+                    hueAt(pointer(input))
+                end
+            end)
+        end)
+
+        function control:Set(nextValue, silent)
+            if nextValue ~= nil and not isColor3(nextValue) then return self end
+            if nextValue == value then return self end
+            if nextValue == nil then
+                value = nil
+                if flag then AstraX.Flags[flag] = nil end
+                renderTrigger()
+                if not silent then fire() end
+                return self
+            end
+            applyColor(nextValue, silent)
+            return self
+        end
+        function control:Get() return value end
+        function control:OnChanged(fn)
+            if type(fn) == "function" then table.insert(listeners, fn) end
+            return self
+        end
+        function control:SetVisible(visible) row.Visible = visible == true; return self end
+        return control
+    end
+
     local function addParagraph(sub, opts2)
         local o = type(opts2) == "table" and opts2 or { Content = tostring(opts2 or "") }
         local paragraphTitle = o.Title and tostring(o.Title) or nil
@@ -786,6 +1012,11 @@ local function createWindow(opts)
 
     local function showTab(tab)
         currentTab = tab
+        activeColor = nil
+        for _, name in ipairs({ "DropdownOverlay", "ColorPickerOverlay" }) do
+            local over = gui:FindFirstChild(name)
+            if over then over:Destroy() end
+        end
         for index, other in ipairs(tabs) do
             other.frame.Visible = other == tab
             local nav = navButtons[index]
@@ -882,6 +1113,7 @@ local function createWindow(opts)
         function tab:CreateDropdown(options) return addDropdown(defaultSub(self), options) end
         function tab:CreateButton(options) return addButton(defaultSub(self), options) end
         function tab:CreateInput(options) return addInput(defaultSub(self), options) end
+        function tab:CreateColorpicker(options) return addColorpicker(defaultSub(self), options) end
         function tab:CreateParagraph(options) return addParagraph(defaultSub(self), options) end
         return tab
     end
@@ -1164,6 +1396,15 @@ local function createWindow(opts)
                 activeSlider.setFromX(UserInputService:GetMouseLocation().X)
             end
         end
+        if activeColor then
+            if activeColor.input.UserInputType == Enum.UserInputType.Touch then
+                if input == activeColor.input then
+                    activeColor.update(Vector2.new(input.Position.X, input.Position.Y))
+                end
+            elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+                activeColor.update(UserInputService:GetMouseLocation())
+            end
+        end
         if drag then
             local point
             if drag.input.UserInputType == Enum.UserInputType.Touch then
@@ -1206,6 +1447,12 @@ local function createWindow(opts)
                 activeSlider = nil
             end
         end
+        if activeColor then
+            local active = activeColor.input
+            if input == active or (active.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1) then
+                activeColor = nil
+            end
+        end
         if drag and (input == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
             drag = nil
         end
@@ -1231,6 +1478,7 @@ local function createWindow(opts)
     function window:CreateDropdown(options) return targetTab():CreateDropdown(options) end
     function window:CreateButton(options) return targetTab():CreateButton(options) end
     function window:CreateInput(options) return targetTab():CreateInput(options) end
+    function window:CreateColorpicker(options) return targetTab():CreateColorpicker(options) end
     function window:CreateParagraph(options) return targetTab():CreateParagraph(options) end
     function window:SetVisible(open) setOpen(open == true) end
     function window:IsVisible() return win.Visible end
@@ -1251,6 +1499,7 @@ local function createWindow(opts)
         transitioning = false
         bag:clear()
         activeSlider = nil
+        activeColor = nil
         drag = nil
         if sizing then
             sizing = nil
@@ -1303,6 +1552,7 @@ AstraX.CreateSlider = delegate("CreateSlider")
 AstraX.CreateDropdown = delegate("CreateDropdown")
 AstraX.CreateButton = delegate("CreateButton")
 AstraX.CreateInput = delegate("CreateInput")
+AstraX.CreateColorpicker = delegate("CreateColorpicker")
 AstraX.CreateParagraph = delegate("CreateParagraph")
 AstraX.SetVisible = delegate("SetVisible")
 
