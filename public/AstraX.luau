@@ -930,6 +930,100 @@ local function createWindow(opts)
         return control
     end
 
+    local function addGrid(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
+        local name = tostring(o.Name or "Grid")
+        local items = type(o.Items) == "table" and o.Items or {}
+        local columns = math.max(1, math.floor(tonumber(o.Columns) or 3))
+        local cellHeight = math.max(76, math.floor(tonumber(o.CellHeight) or 120))
+        local gap = math.max(2, math.floor(tonumber(o.Gap) or 8))
+        local listeners = {}
+        if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
+
+        local cardY = 0
+        if sub.section and tonumber(sub.section.height) and sub.section.height > cardY then
+            cardY = sub.section.height
+        end
+        for _, col in ipairs(sub.columns) do
+            local bottom = col.AbsoluteSize.Y
+            if bottom > cardY then cardY = bottom end
+        end
+        local holder = box(name, sub.page, UDim2.fromOffset(5, cardY + 8), UDim2.new(1, -10, 0, 10), C.base)
+        holder.BackgroundTransparency = 1
+        holder.AutomaticSize = Enum.AutomaticSize.Y
+
+        local grid = Instance.new("UIGridLayout")
+        grid.Name = "Grid"
+        grid.CellSize = UDim2.new(1 / columns, -gap + gap / columns, 0, cellHeight)
+        grid.CellPadding = UDim2.fromOffset(gap, gap)
+        grid.SortOrder = Enum.SortOrder.LayoutOrder
+        grid.FillDirectionMaxCells = columns
+        grid.Parent = holder
+
+        local hoverColor = Color3.new(
+            math.min(1, C.blue.R + 0.14),
+            math.min(1, C.blue.G + 0.14),
+            math.min(1, C.blue.B + 0.14)
+        )
+        local btnH, labelH, topPad, bottomPad = 18, 16, 6, 6
+        local btnY = cellHeight - bottomPad - btnH
+        local labelY = btnY - labelH
+        local thumbH = math.max(24, labelY - topPad - 2)
+
+        local cells = {}
+        for index, item in ipairs(items) do
+            local data = type(item) == "table" and item or { Name = tostring(item) }
+            local cell = box("Cell", holder, UDim2.new(), UDim2.new(0, 0, 0, cellHeight), C.panel)
+            cell.LayoutOrder = index
+            round(cell, 5)
+
+            local thumb = box("Thumb", cell, UDim2.fromOffset(6, topPad), UDim2.new(1, -12, 0, thumbH), C.header)
+            round(thumb, 4)
+            local image = Instance.new("ImageLabel")
+            image.Name = "Image"
+            image.BackgroundTransparency = 1
+            image.Image = tostring(data.Image or data.Thumbnail or data.ThumbnailImageId or "")
+            image.ScaleType = Enum.ScaleType.Fit
+            image.Position = UDim2.fromOffset(3, 3)
+            image.Size = UDim2.new(1, -6, 1, -6)
+            image.Parent = thumb
+
+            local label = text(cell, tostring(data.Name or data.DisplayName or data.ID or index), UDim2.fromOffset(8, labelY), UDim2.new(1, -16, 0, labelH), 11, C.muted, FONT.medium)
+            label.Name = "Label"
+            label.TextYAlignment = Enum.TextYAlignment.Center
+            label.TextTruncate = Enum.TextTruncate.AtEnd
+
+            local button = Instance.new("TextButton")
+            button.Name = "Action"
+            button.Text = tostring(data.ButtonText or o.ButtonText or "Spawn")
+            button.Font = FONT.medium
+            button.TextSize = 11
+            button.TextColor3 = C.text
+            button.BackgroundColor3 = C.blue
+            button.BorderSizePixel = 0
+            button.AutoButtonColor = false
+            button.Position = UDim2.fromOffset(6, btnY)
+            button.Size = UDim2.new(1, -12, 0, btnH)
+            button.Parent = cell
+            round(button, 4)
+            button.MouseEnter:Connect(function() button.BackgroundColor3 = hoverColor end)
+            button.MouseLeave:Connect(function() button.BackgroundColor3 = C.blue end)
+            button.Activated:Connect(function()
+                for _, fn in ipairs(listeners) do safeCall(fn, data, index) end
+            end)
+            cells[index] = { cell = cell, image = image, label = label, button = button, data = data }
+        end
+
+        local control = {}
+        function control:GetItems() return cells end
+        function control:SetVisible(visible) holder.Visible = visible == true; return self end
+        function control:Destroy()
+            if holder then holder:Destroy() end
+            holder = nil
+        end
+        return control
+    end
+
     local function addParagraph(sub, opts2)
         local o = type(opts2) == "table" and opts2 or { Content = tostring(opts2 or "") }
         local paragraphTitle = o.Title and tostring(o.Title) or nil
@@ -1114,6 +1208,7 @@ local function createWindow(opts)
         function tab:CreateButton(options) return addButton(defaultSub(self), options) end
         function tab:CreateInput(options) return addInput(defaultSub(self), options) end
         function tab:CreateColorpicker(options) return addColorpicker(defaultSub(self), options) end
+        function tab:CreateGrid(options) return addGrid(defaultSub(self), options) end
         function tab:CreateParagraph(options) return addParagraph(defaultSub(self), options) end
         return tab
     end
@@ -1479,6 +1574,7 @@ local function createWindow(opts)
     function window:CreateButton(options) return targetTab():CreateButton(options) end
     function window:CreateInput(options) return targetTab():CreateInput(options) end
     function window:CreateColorpicker(options) return targetTab():CreateColorpicker(options) end
+    function window:CreateGrid(options) return targetTab():CreateGrid(options) end
     function window:CreateParagraph(options) return targetTab():CreateParagraph(options) end
     function window:SetVisible(open) setOpen(open == true) end
     function window:IsVisible() return win.Visible end
@@ -1553,6 +1649,7 @@ AstraX.CreateDropdown = delegate("CreateDropdown")
 AstraX.CreateButton = delegate("CreateButton")
 AstraX.CreateInput = delegate("CreateInput")
 AstraX.CreateColorpicker = delegate("CreateColorpicker")
+AstraX.CreateGrid = delegate("CreateGrid")
 AstraX.CreateParagraph = delegate("CreateParagraph")
 AstraX.SetVisible = delegate("SetVisible")
 
