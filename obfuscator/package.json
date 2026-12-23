@@ -1,0 +1,21 @@
+{
+  "name": "astra-obfuscator",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Lua/Luau bytecode VM obfuscator (Luraph-style)",
+  "bin": {
+    "astra-obf": "src/cli.mjs"
+  },
+  "scripts": {
+    "obf": "node src/cli.mjs",
+    "build:exe": "node build-exe.mjs",
+    "test": "node test/run.mjs && node test/lua54.mjs && node test/security.mjs && node test/unit.mjs && node test/fuzz.mjs",
+    "unit": "node test/unit.mjs",
+    "fuzz": "node test/fuzz.mjs",
+    "bench": "node test/bench.mjs"
+  },
+  "devDependencies": {
+    "wasmoon": "^1.16.0"
+  }
+}

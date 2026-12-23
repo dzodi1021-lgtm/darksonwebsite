@@ -1,0 +1,435 @@
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap");
+
+.wrap {
+  --void: #0b0d12;
+  --panel: #10131a;
+  --line: #1c212b;
+  --ink: #e9ebf0;
+  --dim: #828a99;
+  --faint: #545b69;
+  --accent: #7c93ff;
+  --accent-soft: rgba(124, 147, 255, 0.14);
+  --ok: #5fd0a0;
+  --bad: #ff6b6b;
+
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  background: var(--void);
+  color: var(--ink);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  position: relative;
+  overflow: hidden;
+}
+
+/* faint static star grid — not a glowing radial */
+.wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(
+    circle at center,
+    rgba(255, 255, 255, 0.035) 0.5px,
+    transparent 0.5px
+  );
+  background-size: 34px 34px;
+  mask-image: radial-gradient(circle at 50% 42%, #000 0%, transparent 72%);
+  pointer-events: none;
+}
+
+.column {
+  width: 100%;
+  max-width: 440px;
+  position: relative;
+  z-index: 1;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 40px;
+}
+
+.mark {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 18px rgba(124, 147, 255, 0.28));
+}
+
+.wordmark {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.wordmark b {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.title {
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 34px;
+  line-height: 1.08;
+  letter-spacing: -0.015em;
+  margin: 0 0 12px;
+  color: var(--ink);
+}
+
+.lede {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--dim);
+  margin: 0 0 28px;
+  max-width: 38ch;
+}
+
+/* step markers — a real 3-stage sequence */
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 30px;
+}
+
+.seg {
+  height: 3px;
+  flex: 1;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+  position: relative;
+}
+
+.segFill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.seg.done .segFill {
+  transform: scaleX(1);
+}
+
+.seg.current .segFill {
+  transform: scaleX(0.5);
+}
+
+.guide {
+  list-style: none;
+  margin: 0 0 30px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.guide li {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+
+.guide .gi {
+  font-family: "Space Grotesk", sans-serif;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 14px;
+}
+
+.guide b {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 15px 20px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: #0a0c10;
+  text-decoration: none;
+  font-family: "Space Grotesk", sans-serif;
+  font-weight: 600;
+  font-size: 15px;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+  background: #fff;
+}
+
+.btn:active {
+  transform: translateY(0);
+}
+
+.btnAccent {
+  background: var(--accent);
+  color: #0a0c10;
+}
+
+.btnAccent:hover {
+  background: #93a6ff;
+}
+
+.keyCard {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 20px;
+}
+
+.keyTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.keyTag {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: Inter, sans-serif;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.copy:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.copy.copied {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.keyValue {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 19px;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  word-break: break-all;
+  line-height: 1.4;
+}
+
+.note {
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--faint);
+  line-height: 1.5;
+}
+
+.foot {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.foot a {
+  color: var(--dim);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 1px;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.foot a:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* blocked state */
+.blocked .title {
+  color: var(--ink);
+}
+
+.blockedTag {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--bad);
+  margin-bottom: 18px;
+}
+
+/* ---- logo intro: the single orchestrated moment ---- */
+.intro {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(60% 60% at 50% 48%, #0f1220 0%, var(--void) 70%);
+  opacity: 1;
+  transition: opacity 0.6s ease;
+}
+
+.intro.out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.introStage {
+  position: relative;
+  width: 180px;
+  height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* radar-ping ring — pure CSS so motion is always visible */
+.introRing {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(124, 147, 255, 0.5);
+  opacity: 0;
+  animation: ping 2s ease-out infinite;
+}
+
+.introRing.r2 {
+  animation-delay: 0.5s;
+}
+
+@keyframes ping {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.7;
+  }
+  80% {
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+.introMark {
+  width: 132px;
+  height: 132px;
+  object-fit: contain;
+  opacity: 0;
+  transform: scale(0.55) rotate(-8deg);
+  animation: introIn 1.3s cubic-bezier(0.18, 0.9, 0.24, 1) 0.1s forwards;
+  filter: drop-shadow(0 12px 50px rgba(124, 147, 255, 0.55));
+  z-index: 1;
+}
+
+@keyframes introIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-8deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+/* content reveal after intro / on load */
+.reveal {
+  animation: reveal 0.6s ease both;
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 480px) {
+  .title {
+    font-size: 28px;
+  }
+}
+
+/* Note: the logo intro intentionally still plays under reduced-motion —
+   it's a short, deliberate brand moment the owner asked for. Only the
+   ambient page/hover motion is suppressed below. */
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .copy,
+  .reveal {
+    transition: none;
+  }
+  .reveal {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ------- mobile ------- */
+@media (max-width: 560px) {
+  .wrap {
+    padding: 28px 18px;
+    align-items: flex-start;
+  }
+  .column {
+    max-width: 100%;
+  }
+  .head {
+    margin-bottom: 30px;
+  }
+  .title {
+    font-size: 27px;
+  }
+  .lede {
+    font-size: 14px;
+  }
+  .introStage {
+    width: 150px;
+    height: 150px;
+  }
+  .introMark {
+    width: 108px;
+    height: 108px;
+  }
+}

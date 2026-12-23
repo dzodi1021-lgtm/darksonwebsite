@@ -1,0 +1,1206 @@
+--[[
+    AstraX UI Library
+    Standalone, single-file, Fluent-style interface for Roblox.
+
+    Load:
+        local AstraX = loadstring(game:HttpGet("https://raw.githubusercontent.com/<user>/<repo>/main/public/AstraX.luau"))()
+
+    Quick start:
+        local win = AstraX:CreateWindow({ Title = "AstraX", Subtitle = "Driving Empire" })
+        local tab = win:CreateTab({ Name = "Autofarms", SubTabs = { "Main", "Speed" } })
+        tab:CreateSection("Appearance")
+        tab:CreateToggle({ Name = "Show interface", Default = true, Callback = function(v) end })
+]]
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local TextService = game:GetService("TextService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+
+local FONT = {
+    regular = Enum.Font.BuilderSans,
+    medium = Enum.Font.BuilderSansMedium,
+    bold = Enum.Font.BuilderSansBold,
+}
+
+local DEFAULT_THEME = {
+    base = Color3.fromRGB(18, 19, 22),
+    side = Color3.fromRGB(23, 24, 28),
+    panel = Color3.fromRGB(27, 29, 34),
+    line = Color3.fromRGB(43, 46, 53),
+    text = Color3.fromRGB(231, 233, 238),
+    muted = Color3.fromRGB(151, 157, 170),
+    blue = Color3.fromRGB(84, 134, 233),
+    track = Color3.fromRGB(51, 55, 64),
+    header = Color3.fromRGB(28, 30, 35),
+    selected = Color3.fromRGB(35, 42, 55),
+    danger = Color3.fromRGB(235, 62, 70),
+    dangerHover = Color3.fromRGB(255, 91, 98),
+}
+
+local TWEEN_ANIM = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local TWEEN_OPEN = TweenInfo.new(0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local TWEEN_CLOSE = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+
+local AstraX = {}
+AstraX.Flags = {}
+AstraX.Theme = table.clone(DEFAULT_THEME)
+
+local currentWindow = nil
+
+-- ---------------------------------------------------------------------------
+-- Instance helpers
+-- ---------------------------------------------------------------------------
+
+local function anim(obj, props)
+    TweenService:Create(obj, TWEEN_ANIM, props):Play()
+end
+
+local function round(obj, radius)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, radius)
+    corner.Parent = obj
+    return corner
+end
+
+local function box(name, parent, pos, size, color)
+    local frame = Instance.new("Frame")
+    frame.Name = name
+    frame.Position = pos
+    frame.Size = size
+    frame.BackgroundColor3 = color
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    return frame
+end
+
+local function text(parent, str, pos, size, textSize, color, font)
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Text = str
+    label.Font = font or FONT.medium
+    label.TextSize = textSize
+    label.TextColor3 = color
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Position = pos
+    label.Size = size
+    label.Parent = parent
+    return label
+end
+
+local function hit(parent, pos, size)
+    local button = Instance.new("TextButton")
+    button.Text = ""
+    button.BackgroundTransparency = 1
+    button.AutoButtonColor = false
+    button.BorderSizePixel = 0
+    button.Position = pos
+    button.Size = size
+    button.Parent = parent
+    return button
+end
+
+local function createBag()
+    local bag = { connections = {} }
+    function bag:add(conn)
+        if conn then table.insert(self.connections, conn) end
+        return conn
+    end
+    function bag:clear()
+        for _, conn in ipairs(self.connections) do
+            pcall(function() conn:Disconnect() end)
+        end
+        table.clear(self.connections)
+    end
+    return bag
+end
+
+local function cleanupPrevious()
+    local ok, env = pcall(function()
+        if typeof(getgenv) == "function" then
+            return getgenv()
+        end
+        return nil
+    end)
+    if ok and type(env) == "table" then
+        local previous = env.__AstraXDestroy
+        if type(previous) == "function" then
+            pcall(previous)
+        end
+    end
+end
+
+local function registerDestroy(fn)
+    local ok, env = pcall(function()
+        if typeof(getgenv) == "function" then
+            return getgenv()
+        end
+        return nil
+    end)
+    if ok and type(env) == "table" then
+        env.__AstraXDestroy = fn
+    end
+end
+
+local function clearDestroy(fn)
+    local ok, env = pcall(function()
+        if typeof(getgenv) == "function" then
+            return getgenv()
+        end
+        return nil
+    end)
+    if ok and type(env) == "table" and env.__AstraXDestroy == fn then
+        env.__AstraXDestroy = nil
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Value helpers
+-- ---------------------------------------------------------------------------
+
+local function decimalsOf(step)
+    local decimals = 0
+    local scaled = step
+    while decimals < 8 and math.abs(scaled - math.round(scaled)) > 1e-9 do
+        scaled *= 10
+        decimals += 1
+    end
+    return decimals
+end
+
+local function roundToStep(value, min, step)
+    if step <= 0 then return value end
+    local steps = math.floor((value - min) / step + 0.5)
+    local snapped = min + steps * step
+    local mult = 10 ^ decimalsOf(step)
+    return math.round(snapped * mult) / mult
+end
+
+-- ---------------------------------------------------------------------------
+-- Window
+-- ---------------------------------------------------------------------------
+
+local function createWindow(opts)
+    opts = type(opts) == "table" and opts or {}
+    cleanupPrevious()
+    for _, staleName in ipairs({ "AstraXUI", "AstraXArrowGui" }) do
+        local stale = PlayerGui:FindFirstChild(staleName)
+        if stale then stale:Destroy() end
+    end
+
+    local C = {}
+    for key, value in pairs(DEFAULT_THEME) do C[key] = value end
+    for key, value in pairs(AstraX.Theme) do
+        if DEFAULT_THEME[key] ~= nil then C[key] = value end
+    end
+    if type(opts.Theme) == "table" then
+        for key, value in pairs(opts.Theme) do
+            if DEFAULT_THEME[key] ~= nil then C[key] = value end
+        end
+    end
+
+    local title = tostring(opts.Title or "AstraX")
+    local subtitle = tostring(opts.Subtitle or "")
+    local defaultW = opts.Size and tonumber(opts.Size.X) or 720
+    local defaultH = opts.Size and tonumber(opts.Size.Y) or 440
+    local toggleKey = opts.Keybind
+    if toggleKey == nil then toggleKey = Enum.KeyCode.LeftAlt end
+    local resizable = opts.Resizable ~= false
+
+    local minW = IS_MOBILE and 240 or math.min(500, defaultW)
+    local minH = IS_MOBILE and 160 or math.min(300, defaultH)
+    if not IS_MOBILE and type(opts.MinSize) == "table" then
+        minW = math.min(tonumber(opts.MinSize.X) or minW, defaultW)
+        minH = math.min(tonumber(opts.MinSize.Y) or minH, defaultH)
+    end
+    local COLUMN_COUNT = IS_MOBILE and 1 or 2
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "AstraXUI"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.DisplayOrder = tonumber(opts.DisplayOrder) or 10
+    gui.Parent = PlayerGui
+
+    local win = box("Window", gui,
+        opts.Position or UDim2.new(0.5, -defaultW / 2, 0.5, -defaultH / 2),
+        UDim2.fromOffset(defaultW, defaultH), C.base)
+    round(win, 7)
+    local border = Instance.new("UIStroke")
+    border.Color = C.line
+    border.Parent = win
+
+    -- Header -----------------------------------------------------------------
+    local header = box("Header", win, UDim2.new(), UDim2.new(1, 0, 0, 42), C.header)
+    round(header, 8)
+    box("BrandRule", header, UDim2.fromOffset(14, 13), UDim2.fromOffset(2, 16), C.blue)
+    local brandWidth = math.max(62, math.ceil(TextService:GetTextSize(title, 18, FONT.bold, Vector2.new(1000, 100)).X) + 2)
+    text(header, title, UDim2.fromOffset(23, 0), UDim2.fromOffset(brandWidth, 41), 18, C.text, FONT.bold)
+    local dividerX = 23 + brandWidth + 6
+    box("BrandDivider", header, UDim2.fromOffset(dividerX, 14), UDim2.fromOffset(1, 14), C.track)
+    local subtitleWidth = math.max(120, math.ceil(TextService:GetTextSize(subtitle ~= "" and subtitle or "M", 12, FONT.medium, Vector2.new(1000, 100)).X) + 4)
+    local subtitleLabel = text(header, subtitle, UDim2.fromOffset(dividerX + 10, 0), UDim2.fromOffset(subtitleWidth, 41), 12, C.muted, FONT.medium)
+    subtitleLabel.Name = "Subtitle"
+    subtitleLabel.Visible = subtitle ~= ""
+    local keyLabel = text(header, toggleKey and toggleKey.Name or "", UDim2.new(1, -110, 0, 0), UDim2.fromOffset(68, 41), 12, C.muted, FONT.medium)
+    keyLabel.TextXAlignment = Enum.TextXAlignment.Right
+    if toggleKey == false or toggleKey == nil or IS_MOBILE then
+        keyLabel.Visible = false
+    end
+    box("Divider", win, UDim2.fromOffset(0, 42), UDim2.new(1, 0, 0, 1), C.line)
+
+    -- Navigation -------------------------------------------------------------
+    local side = box("Navigation", win, UDim2.fromOffset(0, 43), UDim2.new(0, 150, 1, -43), C.side)
+    local navDivider = box("Divider", side, UDim2.new(1, -1, 0, 0), UDim2.new(0, 1, 1, 0), C.line)
+    if not IS_MOBILE then
+        text(side, "SETTINGS", UDim2.fromOffset(12, 8), UDim2.fromOffset(125, 20), 10, C.muted, FONT.medium)
+    end
+    local body = box("Pages", win, UDim2.fromOffset(151, 43), UDim2.new(1, -151, 1, -43), C.base)
+
+    -- Session state ----------------------------------------------------------
+    local tabs = {}
+    local navButtons = {}
+    local currentTab = nil
+    local activeSlider = nil
+    local drag = nil
+    local sizing = nil
+    local transitioning = false
+    local destroyed = false
+    local transitionToken = 0
+    local setOpen, destroy, stopResize
+    local savedPosition, savedSize, savedRotation
+    local bag = createBag()
+
+    local function safeCall(fn, ...)
+        local ok, err = pcall(fn, ...)
+        if not ok then
+            warn("[AstraX] " .. tostring(err))
+        end
+    end
+
+    local function defaultSub(tab)
+        return tab.buildSub or tab.subs[1]
+    end
+
+    local function pickColumn(sub)
+        local index = sub.nextCol
+        sub.nextCol = (index % #sub.columns) + 1
+        return sub.columns[index]
+    end
+
+    local function createSectionCard(sub, name)
+        local card = box(name, pickColumn(sub), UDim2.new(), UDim2.new(1, 0, 0, 32), C.panel)
+        round(card, 5)
+        text(card, string.upper(name), UDim2.fromOffset(10, 0), UDim2.new(1, -20, 0, 30), 12, C.text, FONT.bold)
+        box("Line", card, UDim2.fromOffset(10, 29), UDim2.new(1, -20, 0, 1), C.line)
+        local section = { card = card, sub = sub, y = 32, height = 32 }
+        sub.section = section
+        return section
+    end
+
+    local function nextRow(sub, height)
+        local section = sub.section
+        if not section then
+            section = createSectionCard(sub, "General")
+        end
+        local row = box("Row", section.card, UDim2.fromOffset(10, section.y), UDim2.new(1, -20, 0, height), C.panel)
+        section.y = section.y + height
+        section.height = section.height + height
+        section.card.Size = UDim2.new(1, 0, 0, section.height)
+        return row
+    end
+
+    -- Controls ---------------------------------------------------------------
+
+    local function addToggle(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
+        local name = tostring(o.Name or "Toggle")
+        local flag = o.Flag
+        local listeners = {}
+        if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
+        local state = o.Default == true
+        if flag and AstraX.Flags[flag] ~= nil then
+            state = AstraX.Flags[flag] == true
+        end
+        if flag then AstraX.Flags[flag] = state end
+
+        local row = nextRow(sub, 28)
+        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 24), 13, C.text, FONT.medium)
+        local sw = box("Switch", row, UDim2.new(1, -31, 0, 5), UDim2.fromOffset(30, 16), state and C.blue or C.track)
+        round(sw, 8)
+        local knob = box("Knob", sw, UDim2.fromOffset(state and 16 or 3, 3), UDim2.fromOffset(10, 10), C.text)
+        round(knob, 5)
+
+        local control = {}
+        local function fire()
+            for _, fn in ipairs(listeners) do safeCall(fn, state) end
+        end
+        function control:Set(value, silent)
+            local nextState = value == true
+            if nextState == state then return self end
+            state = nextState
+            if flag then AstraX.Flags[flag] = state end
+            anim(sw, { BackgroundColor3 = state and C.blue or C.track })
+            anim(knob, { Position = UDim2.fromOffset(state and 16 or 3, 3) })
+            if not silent then fire() end
+            return self
+        end
+        function control:Get() return state end
+        function control:OnChanged(fn)
+            if type(fn) == "function" then table.insert(listeners, fn) end
+            return self
+        end
+        function control:SetVisible(visible) row.Visible = visible == true; return self end
+        local button = hit(row, UDim2.new(), UDim2.fromScale(1, 1))
+        button.Activated:Connect(function() control:Set(not state) end)
+        return control
+    end
+
+    local function addSlider(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
+        local name = tostring(o.Name or "Slider")
+        local flag = o.Flag
+        local min = tonumber(o.Min) or 0
+        local max = tonumber(o.Max) or 1
+        if max <= min then max = min + 1 end
+        local step = tonumber(o.Rounding) or 0
+        local percent = o.Percentage
+        if percent == nil then
+            percent = (min == 0 and max == 1 and o.Suffix == nil and o.Format == nil)
+        end
+        local listeners = {}
+        if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
+
+        local function normalize(v)
+            v = math.clamp(tonumber(v) or min, min, max)
+            return roundToStep(v, min, step)
+        end
+        local function formatValue(v)
+            if type(o.Format) == "function" then
+                local ok, res = pcall(o.Format, v)
+                if ok and res ~= nil then return tostring(res) end
+            end
+            if percent then
+                return string.format("%d%%", math.floor(v * 100 + 0.5))
+            end
+            local out
+            if math.abs(v - math.round(v)) < 1e-9 then
+                out = tostring(math.round(v))
+            else
+                out = (string.format("%.2f", v):gsub("0+$", ""):gsub("%.$", ""))
+            end
+            return out .. (o.Suffix and tostring(o.Suffix) or "")
+        end
+
+        local value = normalize(flag and AstraX.Flags[flag] or o.Default or min)
+        if flag then AstraX.Flags[flag] = value end
+
+        local row = nextRow(sub, 42)
+        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 24), 13, C.text, FONT.medium)
+        local read = text(row, formatValue(value), UDim2.new(1, -40, 0, 0), UDim2.fromOffset(40, 24), 11, C.muted, FONT.medium)
+        read.TextXAlignment = Enum.TextXAlignment.Right
+
+        local area = hit(row, UDim2.fromOffset(0, 23), UDim2.new(1, 0, 0, 17))
+        local track = box("Track", area, UDim2.new(0, 0, 0.5, -2), UDim2.new(1, 0, 0, 3), C.track)
+        round(track, 2)
+        local fill = box("Fill", track, UDim2.new(), UDim2.fromScale(0, 1), C.blue)
+        round(fill, 2)
+        local thumb = box("Thumb", track, UDim2.new(0, -5, 0.5, -5), UDim2.fromOffset(10, 10), C.text)
+        round(thumb, 5)
+
+        local function render()
+            local ratio = (value - min) / (max - min)
+            fill.Size = UDim2.fromScale(ratio, 1)
+            thumb.Position = UDim2.new(ratio, -5, 0.5, -5)
+            read.Text = formatValue(value)
+        end
+        render()
+
+        local control = {}
+        local function fire()
+            for _, fn in ipairs(listeners) do safeCall(fn, value) end
+        end
+        function control:Set(v, silent)
+            local nextValue = normalize(v)
+            if nextValue == value then return self end
+            value = nextValue
+            if flag then AstraX.Flags[flag] = value end
+            render()
+            if not silent then fire() end
+            return self
+        end
+        function control:Get() return value end
+        function control:OnChanged(fn)
+            if type(fn) == "function" then table.insert(listeners, fn) end
+            return self
+        end
+        function control:SetVisible(visible) row.Visible = visible == true; return self end
+
+        local function setFromX(x)
+            local ratio = math.clamp((x - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X), 0, 1)
+            control:Set(min + ratio * (max - min))
+        end
+        area.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                activeSlider = { input = input, setFromX = setFromX }
+                setFromX(input.UserInputType == Enum.UserInputType.Touch and input.Position.X or UserInputService:GetMouseLocation().X)
+            end
+        end)
+        return control
+    end
+
+    local function addDropdown(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
+        local name = tostring(o.Name or "Dropdown")
+        local flag = o.Flag
+        local options = {}
+        if type(o.Options) == "table" then
+            for _, option in ipairs(o.Options) do table.insert(options, tostring(option)) end
+        end
+        if #options == 0 then options = { "" } end
+        local current = o.Default ~= nil and tostring(o.Default) or options[1]
+        if flag and AstraX.Flags[flag] ~= nil then current = tostring(AstraX.Flags[flag]) end
+        local valid = false
+        for _, option in ipairs(options) do
+            if option == current then valid = true break end
+        end
+        if not valid then current = options[1] end
+        if flag then AstraX.Flags[flag] = current end
+        local listeners = {}
+        if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
+        local function fire()
+            for _, fn in ipairs(listeners) do safeCall(fn, current) end
+        end
+
+        local row = nextRow(sub, 28)
+        text(row, name, UDim2.new(), UDim2.new(1, -118, 0, 24), 13, C.text, FONT.medium)
+        local trigger = hit(row, UDim2.new(1, -112, 0, 1), UDim2.fromOffset(112, 25))
+        trigger.BackgroundTransparency = 0
+        trigger.BackgroundColor3 = C.track
+        trigger.BorderSizePixel = 0
+        round(trigger, 5)
+        local caption = text(trigger, current, UDim2.fromOffset(8, 0), UDim2.new(1, -25, 1, 0), 12, C.text, FONT.medium)
+        text(trigger, "▾", UDim2.new(1, -18, 0, 0), UDim2.fromOffset(14, 25), 13, C.muted, FONT.medium)
+
+        local control = {}
+        function control:Set(option, silent)
+            option = tostring(option)
+            local found = false
+            for _, entry in ipairs(options) do
+                if entry == option then found = true break end
+            end
+            if not found or option == current then return self end
+            current = option
+            if flag then AstraX.Flags[flag] = current end
+            caption.Text = current
+            if not silent then fire() end
+            return self
+        end
+        function control:Get() return current end
+        function control:OnChanged(fn)
+            if type(fn) == "function" then table.insert(listeners, fn) end
+            return self
+        end
+        function control:SetVisible(visible) row.Visible = visible == true; return self end
+
+        trigger.Activated:Connect(function()
+            local existing = gui:FindFirstChild("DropdownOverlay")
+            if existing then existing:Destroy() end
+            local overlay = box("DropdownOverlay", gui, UDim2.new(), UDim2.fromScale(1, 1), C.base)
+            overlay.BackgroundTransparency = 1
+            overlay.ZIndex = 80
+            local outside = hit(overlay, UDim2.new(), UDim2.fromScale(1, 1))
+            outside.ZIndex = 81
+            outside.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    overlay:Destroy()
+                end
+            end)
+            local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
+            local height = #options * 28 + 8
+            local x = math.clamp(anchor.X, 0, math.max(0, overlay.AbsoluteSize.X - 112))
+            local top = anchor.Y + trigger.AbsoluteSize.Y + 4
+            if top + height > overlay.AbsoluteSize.Y then
+                top = math.max(0, anchor.Y - height - 4)
+            end
+            local popup = box("Options", overlay, UDim2.fromOffset(x, top), UDim2.fromOffset(112, height), C.header)
+            popup.ZIndex = 82
+            round(popup, 6)
+            local edge = Instance.new("UIStroke")
+            edge.Color = C.line
+            edge.Parent = popup
+            for index, option in ipairs(options) do
+                local item = Instance.new("TextButton")
+                item.Name = option
+                item.Text = "  " .. option
+                item.Font = FONT.medium
+                item.TextSize = 12
+                item.TextColor3 = option == current and C.text or C.muted
+                item.BackgroundColor3 = option == current and C.selected or C.header
+                item.BorderSizePixel = 0
+                item.AutoButtonColor = false
+                item.TextXAlignment = Enum.TextXAlignment.Left
+                item.Position = UDim2.fromOffset(4, 4 + (index - 1) * 28)
+                item.Size = UDim2.new(1, -8, 0, 26)
+                item.ZIndex = 83
+                item.Parent = popup
+                round(item, 4)
+                item.MouseEnter:Connect(function()
+                    item.BackgroundColor3 = C.selected
+                    item.TextColor3 = C.text
+                end)
+                item.MouseLeave:Connect(function()
+                    local selected = option == current
+                    item.BackgroundColor3 = selected and C.selected or C.header
+                    item.TextColor3 = selected and C.text or C.muted
+                end)
+                item.Activated:Connect(function()
+                    control:Set(option)
+                    overlay:Destroy()
+                end)
+            end
+        end)
+        return control
+    end
+
+    local function addButton(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
+        local name = tostring(o.Name or "Button")
+        local row = nextRow(sub, 28)
+        text(row, name, UDim2.new(), UDim2.new(1, -118, 0, 24), 13, C.text, FONT.medium)
+        local button = hit(row, UDim2.new(1, -64, 0, 1), UDim2.fromOffset(64, 25))
+        button.Text = tostring(o.Text or "Run")
+        button.Font = FONT.medium
+        button.TextSize = 12
+        button.TextColor3 = C.text
+        button.BackgroundTransparency = 0
+        button.BackgroundColor3 = C.track
+        button.BorderSizePixel = 0
+        round(button, 5)
+        button.MouseEnter:Connect(function() anim(button, { BackgroundColor3 = C.selected }) end)
+        button.MouseLeave:Connect(function() anim(button, { BackgroundColor3 = C.track }) end)
+        button.Activated:Connect(function()
+            if type(o.Callback) == "function" then safeCall(o.Callback) end
+        end)
+        local control = {}
+        function control:SetText(value) button.Text = tostring(value) end
+        function control:SetVisible(visible) row.Visible = visible == true end
+        return control
+    end
+
+    local function addParagraph(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or { Content = tostring(opts2 or "") }
+        local paragraphTitle = o.Title and tostring(o.Title) or nil
+        local content = tostring(o.Content or o.Text or "")
+        local card = box("Paragraph", sub.columns[1], UDim2.new(), UDim2.new(1, 0, 0, 20), C.panel)
+        round(card, 5)
+        local y = 10
+        if paragraphTitle and paragraphTitle ~= "" then
+            text(card, string.upper(paragraphTitle), UDim2.fromOffset(10, 0), UDim2.new(1, -20, 0, 30), 12, C.text, FONT.bold)
+            box("Line", card, UDim2.fromOffset(10, 29), UDim2.new(1, -20, 0, 1), C.line)
+            y = 38
+        end
+        local label = Instance.new("TextLabel")
+        label.Name = "Content"
+        label.BackgroundTransparency = 1
+        label.Text = content
+        label.Font = FONT.regular
+        label.TextSize = 14
+        label.TextColor3 = C.text
+        label.TextWrapped = true
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.TextYAlignment = Enum.TextYAlignment.Top
+        label.Position = UDim2.fromOffset(10, y)
+        label.Size = UDim2.new(1, -20, 0, 0)
+        label.AutomaticSize = Enum.AutomaticSize.Y
+        label.Parent = card
+        local function refresh()
+            local contentHeight = label.AbsoluteSize.Y
+            if contentHeight <= 0 then contentHeight = 18 end
+            card.Size = UDim2.new(1, 0, 0, y + contentHeight + 10)
+        end
+        refresh()
+        label:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh)
+        return card
+    end
+
+    -- Tabs -------------------------------------------------------------------
+
+    local function createSubPage(parent, topInset)
+        local page = Instance.new("ScrollingFrame")
+        page.Name = "Page"
+        page.BackgroundTransparency = 1
+        page.BorderSizePixel = 0
+        page.Position = UDim2.fromOffset(10, topInset)
+        page.Size = UDim2.new(1, -20, 1, -topInset - 10)
+        page.CanvasSize = UDim2.new()
+        page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        page.ScrollBarThickness = 3
+        page.ScrollBarImageColor3 = C.blue
+        page.Parent = parent
+        local sub = { page = page, columns = {}, nextCol = 1, section = nil }
+        for columnIndex = 1, COLUMN_COUNT do
+            local column = box("Column", page, UDim2.new((columnIndex - 1) * 0.5, 0, 0, 0),
+                UDim2.new(IS_MOBILE and 1 or 0.5, IS_MOBILE and 0 or -5, 0, 1), C.base)
+            column.BackgroundTransparency = 1
+            local layout = Instance.new("UIListLayout")
+            layout.Padding = UDim.new(0, 8)
+            layout.Parent = column
+            layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                column.Size = UDim2.new(IS_MOBILE and 1 or 0.5, IS_MOBILE and 0 or -5, 0, layout.AbsoluteContentSize.Y)
+            end)
+            sub.columns[columnIndex] = column
+        end
+        return sub
+    end
+
+    local function applySubView(tab)
+        for _, entry in ipairs(tab.subs) do
+            local active = entry == tab.viewSub
+            if entry.page then entry.page.Visible = active end
+            if entry.button then
+                entry.button.TextColor3 = active and C.text or C.muted
+                if entry.activeBar then entry.activeBar.Visible = active end
+            end
+        end
+    end
+
+    local function showTab(tab)
+        currentTab = tab
+        for index, other in ipairs(tabs) do
+            other.frame.Visible = other == tab
+            local nav = navButtons[index]
+            if nav then
+                local active = other == tab
+                nav.BackgroundColor3 = active and C.panel or C.side
+                nav.TextColor3 = active and C.text or C.muted
+            end
+        end
+        applySubView(tab)
+    end
+
+    local function resolveSub(tab, key)
+        if key == nil then return tab.subs[1] end
+        if type(key) == "number" then return tab.subs[key] end
+        local lower = string.lower(tostring(key))
+        for _, entry in ipairs(tab.subs) do
+            if entry.name and string.lower(entry.name) == lower then return entry end
+        end
+        return nil
+    end
+
+    local function buildTab(tabOpts)
+        local o = type(tabOpts) == "table" and tabOpts or { Name = tostring(tabOpts or "Tab") }
+        local tab = { name = tostring(o.Name or "Tab"), subs = {} }
+        tab.frame = box("Tab", body, UDim2.new(), UDim2.fromScale(1, 1), C.base)
+        tab.frame.BackgroundTransparency = 1
+        tab.frame.Visible = false
+        local hasSubTabs = type(o.SubTabs) == "table" and #o.SubTabs > 0
+        if hasSubTabs then
+            local bar = box("SubTabs", tab.frame, UDim2.fromOffset(10, 4), UDim2.new(1, -20, 0, 36), C.base)
+            bar.BackgroundTransparency = 1
+            box("Divider", bar, UDim2.fromOffset(0, 35), UDim2.new(1, 0, 0, 1), C.line)
+            tab.subBar = bar
+        end
+        local topInset = hasSubTabs and 44 or 10
+        local count = hasSubTabs and #o.SubTabs or 1
+        for index = 1, count do
+            local entry = createSubPage(tab.frame, topInset)
+            if hasSubTabs then entry.name = tostring(o.SubTabs[index]) end
+            tab.subs[index] = entry
+        end
+        if hasSubTabs then
+            local x = 0
+            for _, entry in ipairs(tab.subs) do
+                local width = math.max(60, math.ceil(TextService:GetTextSize(entry.name, 13, FONT.medium, Vector2.new(1000, 100)).X) + 24)
+                local button = Instance.new("TextButton")
+                button.Name = entry.name
+                button.Text = entry.name
+                button.Font = FONT.medium
+                button.TextSize = 13
+                button.TextColor3 = C.muted
+                button.BackgroundTransparency = 1
+                button.AutoButtonColor = false
+                button.Position = UDim2.fromOffset(x, 0)
+                button.Size = UDim2.fromOffset(width, 34)
+                button.Parent = tab.subBar
+                local activeBar = box("Active", button, UDim2.new(0, 4, 1, -2), UDim2.new(1, -8, 0, 2), C.blue)
+                activeBar.Visible = false
+                x = x + width + 5
+                entry.button = button
+                entry.activeBar = activeBar
+                button.Activated:Connect(function()
+                    if tab.viewSub ~= entry then
+                        tab.viewSub = entry
+                        applySubView(tab)
+                    end
+                end)
+            end
+        end
+        tab.viewSub = tab.subs[tonumber(o.ActiveSubTab) or 1] or tab.subs[1]
+        tab.buildSub = tab.viewSub
+
+        function tab:Select()
+            showTab(self)
+            return self
+        end
+        function tab:SelectSubTab(key)
+            local entry = resolveSub(self, key)
+            if entry then
+                self.viewSub = entry
+                self.buildSub = entry
+                applySubView(self)
+            end
+            return self
+        end
+        function tab:CreateSection(sectionName)
+            local label = type(sectionName) == "table" and sectionName.Name or sectionName
+            createSectionCard(defaultSub(self), tostring(label or "Section"))
+            return self
+        end
+        function tab:CreateToggle(options) return addToggle(defaultSub(self), options) end
+        function tab:CreateSlider(options) return addSlider(defaultSub(self), options) end
+        function tab:CreateDropdown(options) return addDropdown(defaultSub(self), options) end
+        function tab:CreateButton(options) return addButton(defaultSub(self), options) end
+        function tab:CreateParagraph(options) return addParagraph(defaultSub(self), options) end
+        return tab
+    end
+
+    local function layoutMobileNav()
+        if not IS_MOBILE then return end
+        local count = #tabs
+        for index, tab in ipairs(tabs) do
+            local button = tab.navButton
+            button.Position = UDim2.new((index - 1) / count, 2, 0, 2)
+            button.Size = UDim2.new(1 / count, -4, 0, 30)
+            button.Text = tab.name
+            button.TextSize = 11
+            button.TextXAlignment = Enum.TextXAlignment.Center
+        end
+    end
+
+    local function addTab(tabOpts)
+        local tab = buildTab(tabOpts)
+        local index = #tabs + 1
+        local button = Instance.new("TextButton")
+        button.Name = tab.name
+        button.Text = "   " .. tab.name
+        button.Font = FONT.medium
+        button.TextSize = 13
+        button.TextXAlignment = Enum.TextXAlignment.Left
+        button.BackgroundColor3 = C.side
+        button.TextColor3 = C.muted
+        button.BorderSizePixel = 0
+        button.AutoButtonColor = false
+        button.Position = UDim2.fromOffset(6, 30 + (index - 1) * 30)
+        button.Size = UDim2.new(1, -12, 0, 28)
+        button.Parent = side
+        round(button, 4)
+        tab.navButton = button
+        table.insert(tabs, tab)
+        navButtons[index] = button
+        button.Activated:Connect(function()
+            if currentTab ~= tab then showTab(tab) end
+        end)
+        if IS_MOBILE then layoutMobileNav() end
+        if not currentTab then showTab(tab) end
+        return tab
+    end
+
+    local function targetTab()
+        if currentTab then return currentTab end
+        return addTab("Main")
+    end
+
+    local function resolveTab(key)
+        if type(key) == "number" then return tabs[key] end
+        local lower = string.lower(tostring(key))
+        for _, tab in ipairs(tabs) do
+            if string.lower(tab.name) == lower then return tab end
+        end
+        return nil
+    end
+
+    -- Close button -----------------------------------------------------------
+    local close = Instance.new("TextButton")
+    close.Name = "Close"
+    close.Text = "×"
+    close.Font = FONT.medium
+    close.TextSize = 21
+    close.TextColor3 = C.danger
+    close.BackgroundTransparency = 1
+    close.BorderSizePixel = 0
+    close.AutoButtonColor = false
+    close.Position = UDim2.new(1, IS_MOBILE and -42 or -34, 0, IS_MOBILE and 3 or 7)
+    close.Size = IS_MOBILE and UDim2.fromOffset(36, 36) or UDim2.fromOffset(26, 26)
+    close.ZIndex = 30
+    round(close, 5)
+    close.Parent = win
+    close.MouseEnter:Connect(function() anim(close, { TextColor3 = C.dangerHover }) end)
+    close.MouseLeave:Connect(function() anim(close, { TextColor3 = C.danger }) end)
+
+    -- Mobile ----------------------------------------------------------------
+    local mobileButton
+    if IS_MOBILE then
+        side.Position = UDim2.fromOffset(0, 43)
+        side.Size = UDim2.new(1, 0, 0, 34)
+        if navDivider then navDivider.Visible = false end
+        body.Position = UDim2.fromOffset(0, 78)
+        body.Size = UDim2.new(1, 0, 1, -78)
+        local function fit()
+            local camera = workspace.CurrentCamera
+            if not camera then return end
+            local view = camera.ViewportSize
+            local w = math.min(720, math.max(240, view.X - 20))
+            local h = math.min(440, math.max(160, view.Y - 110))
+            win.Size = UDim2.fromOffset(w, h)
+            win.Position = UDim2.new(0.5, -w / 2, 0, 56)
+        end
+        fit()
+        local camera = workspace.CurrentCamera
+        if camera then
+            bag:add(camera:GetPropertyChangedSignal("ViewportSize"):Connect(fit))
+        end
+        win.Visible = false
+        mobileButton = Instance.new("ImageButton")
+        mobileButton.Name = "MobileToggle"
+        mobileButton.Size = UDim2.fromOffset(42, 42)
+        mobileButton.Position = UDim2.fromOffset(8, 4)
+        mobileButton.BackgroundColor3 = C.panel
+        mobileButton.BorderSizePixel = 0
+        mobileButton.Image = tostring(opts.MobileLogo or "")
+        mobileButton.ScaleType = Enum.ScaleType.Fit
+        mobileButton.ZIndex = 20
+        round(mobileButton, 8)
+        if mobileButton.Image == "" then
+            local fallback = text(mobileButton, "A", UDim2.new(), UDim2.fromScale(1, 1), 20, C.text, FONT.bold)
+            fallback.TextXAlignment = Enum.TextXAlignment.Center
+        end
+        mobileButton.Parent = gui
+    end
+
+    -- Arrow / reopen ---------------------------------------------------------
+    local arrowGui = Instance.new("ScreenGui")
+    arrowGui.Name = "AstraXArrowGui"
+    arrowGui.ResetOnSpawn = false
+    arrowGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+    arrowGui.DisplayOrder = gui.DisplayOrder + 1
+    arrowGui.Parent = PlayerGui
+
+    local arrow = Instance.new("TextButton")
+    arrow.Name = "Reopen"
+    arrow.Text = ""
+    arrow.BackgroundColor3 = C.panel
+    arrow.BorderSizePixel = 0
+    arrow.AutoButtonColor = false
+    arrow.Position = UDim2.new(0.5, IS_MOBILE and -22 or -18, 0, 0)
+    arrow.Size = IS_MOBILE and UDim2.fromOffset(44, 34) or UDim2.fromOffset(36, 26)
+    arrow.ZIndex = 40
+    round(arrow, 6)
+    arrow.Parent = arrowGui
+    for _, direction in ipairs({ -1, 1 }) do
+        local stroke = box("Chevron", arrow, UDim2.new(0.5, direction * 3, 0.5, 0), UDim2.fromOffset(9, 2), C.blue)
+        stroke.AnchorPoint = Vector2.new(0.5, 0.5)
+        stroke.Rotation = -direction * 45
+        stroke.ZIndex = 41
+    end
+    local origin = box("ArrowOrigin", gui, UDim2.new(), UDim2.new(), C.base)
+    origin.BackgroundTransparency = 1
+    arrowGui.Destroying:Connect(function()
+        if not destroyed and win and win.Parent then
+            win.Visible = false
+        end
+    end)
+
+    local function arrowTarget()
+        local pos = arrow.AbsolutePosition - origin.AbsolutePosition
+        return UDim2.fromOffset(pos.X, pos.Y)
+    end
+
+    savedPosition, savedSize, savedRotation = win.Position, win.Size, win.Rotation
+    local originalClip = win.ClipsDescendants
+    arrow.Visible = not win.Visible
+
+    -- Input ------------------------------------------------------------------
+    local grip = hit(header, UDim2.new(), UDim2.fromScale(1, 1))
+    grip.InputBegan:Connect(function(input)
+        if IS_MOBILE then return end
+        if win:GetAttribute("Resizing") then return end
+        if transitioning then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            drag = {
+                input = input,
+                start = input.UserInputType == Enum.UserInputType.Touch and Vector2.new(input.Position.X, input.Position.Y) or UserInputService:GetMouseLocation(),
+                pos = win.Position,
+            }
+        end
+    end)
+
+    setOpen = function(open)
+        if destroyed or transitioning or open == win.Visible then return end
+        if not open then
+            local overlay = gui:FindFirstChild("DropdownOverlay")
+            if overlay then overlay:Destroy() end
+        end
+        transitioning = true
+        drag = nil
+        transitionToken += 1
+        local token = transitionToken
+        win.ClipsDescendants = true
+        if open then
+            arrow.Visible = false
+            win.Position = arrowTarget()
+            win.Size = arrow.Size
+            win.Rotation = -5
+            win.Visible = true
+            local tween = TweenService:Create(win, TWEEN_OPEN, { Position = savedPosition, Size = savedSize, Rotation = savedRotation })
+            tween.Completed:Connect(function()
+                if token ~= transitionToken or destroyed then return end
+                win.ClipsDescendants = originalClip
+                transitioning = false
+            end)
+            tween:Play()
+        else
+            savedPosition, savedSize, savedRotation = win.Position, win.Size, win.Rotation
+            local tween = TweenService:Create(win, TWEEN_CLOSE, { Position = arrowTarget(), Size = arrow.Size, Rotation = -5 })
+            tween.Completed:Connect(function()
+                if token ~= transitionToken or destroyed then return end
+                win.Visible = false
+                win.Position, win.Size, win.Rotation = savedPosition, savedSize, savedRotation
+                arrow.Visible = true
+                win.ClipsDescendants = originalClip
+                transitioning = false
+            end)
+            tween:Play()
+        end
+    end
+
+    close.Activated:Connect(function() setOpen(false) end)
+    arrow.Activated:Connect(function() setOpen(true) end)
+    if mobileButton then
+        mobileButton.Activated:Connect(function() setOpen(true) end)
+    end
+
+    if toggleKey then
+        bag:add(UserInputService.InputBegan:Connect(function(input)
+            if input.KeyCode == toggleKey and not UserInputService:GetFocusedTextBox() then
+                setOpen(not win.Visible)
+            end
+        end))
+    end
+
+    -- Resize -----------------------------------------------------------------
+    local corners = IS_MOBILE and { { 1, 1, 1, 1 } } or { { 0, 0, -1, -1 }, { 1, 0, 1, -1 }, { 0, 1, -1, 1 }, { 1, 1, 1, 1 } }
+    if resizable then
+        for _, corner in ipairs(corners) do
+            local isBottomRight = corner[1] == 1 and corner[2] == 1
+            local handle = Instance.new("TextButton")
+            handle.Name = "ResizeCorner"
+            handle.AutoButtonColor = false
+            handle.BackgroundTransparency = 1
+            handle.BorderSizePixel = 0
+            handle.ZIndex = 20
+            if isBottomRight then
+                handle.Text = "↗"
+                handle.Font = FONT.regular
+                handle.TextSize = 15
+                handle.TextColor3 = C.muted
+                handle.Size = IS_MOBILE and UDim2.fromOffset(34, 34) or UDim2.fromOffset(22, 22)
+                handle.Position = IS_MOBILE and UDim2.new(1, -34, 1, -34) or UDim2.new(1, -22, 1, -22)
+            else
+                handle.Text = ""
+                handle.Position = UDim2.new(corner[1], corner[1] == 1 and -15 or 0, corner[2], corner[2] == 1 and -15 or 0)
+                handle.Size = UDim2.fromOffset(15, 15)
+            end
+            handle.Parent = win
+            handle.InputBegan:Connect(function(input)
+                if sizing or transitioning then return end
+                if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+                local point = input.UserInputType == Enum.UserInputType.Touch and Vector2.new(input.Position.X, input.Position.Y) or UserInputService:GetMouseLocation()
+                win:SetAttribute("Resizing", true)
+                sizing = {
+                    input = input,
+                    start = point,
+                    pos = win.Position,
+                    size = win.AbsoluteSize,
+                    abs = win.AbsolutePosition,
+                    dx = corner[3],
+                    dy = corner[4],
+                }
+            end)
+        end
+    end
+
+    stopResize = function()
+        sizing = nil
+        if not destroyed then win:SetAttribute("Resizing", false) end
+    end
+
+    bag:add(UserInputService.InputChanged:Connect(function(input)
+        if activeSlider then
+            if activeSlider.input.UserInputType == Enum.UserInputType.Touch then
+                if input == activeSlider.input then activeSlider.setFromX(input.Position.X) end
+            elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+                activeSlider.setFromX(UserInputService:GetMouseLocation().X)
+            end
+        end
+        if drag then
+            local point
+            if drag.input.UserInputType == Enum.UserInputType.Touch then
+                if input == drag.input then point = Vector2.new(input.Position.X, input.Position.Y) end
+            elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+                point = UserInputService:GetMouseLocation()
+            end
+            if point then
+                local delta = point - drag.start
+                win.Position = UDim2.new(drag.pos.X.Scale, drag.pos.X.Offset + delta.X, drag.pos.Y.Scale, drag.pos.Y.Offset + delta.Y)
+            end
+        end
+        if sizing then
+            local point
+            if sizing.input.UserInputType == Enum.UserInputType.Touch then
+                if input == sizing.input then point = Vector2.new(input.Position.X, input.Position.Y) end
+            elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+                point = UserInputService:GetMouseLocation()
+            end
+            if point then
+                local delta = point - sizing.start
+                local camera = workspace.CurrentCamera
+                local view = camera and camera.ViewportSize or Vector2.new(1600, 1000)
+                local maxW = sizing.dx == 1 and view.X - sizing.abs.X or sizing.abs.X + sizing.size.X
+                local maxH = sizing.dy == 1 and view.Y - sizing.abs.Y or sizing.abs.Y + sizing.size.Y
+                local w = math.clamp(sizing.size.X + delta.X * sizing.dx, minW, math.max(minW, maxW))
+                local h = math.clamp(sizing.size.Y + delta.Y * sizing.dy, minH, math.max(minH, maxH))
+                local pos = sizing.pos
+                win.Position = UDim2.new(pos.X.Scale, pos.X.Offset + (sizing.dx == -1 and sizing.size.X - w or 0),
+                    pos.Y.Scale, pos.Y.Offset + (sizing.dy == -1 and sizing.size.Y - h or 0))
+                win.Size = UDim2.fromOffset(w, h)
+            end
+        end
+    end))
+
+    bag:add(UserInputService.InputEnded:Connect(function(input)
+        if activeSlider then
+            local active = activeSlider.input
+            if input == active or (active.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1) then
+                activeSlider = nil
+            end
+        end
+        if drag and (input == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+            drag = nil
+        end
+        if sizing and (input == sizing.input or (sizing.input.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+            stopResize()
+        end
+    end))
+    bag:add(UserInputService.WindowFocusReleased:Connect(function() stopResize() end))
+
+    -- Window object ----------------------------------------------------------
+    local window = {}
+
+    function window:CreateTab(tabOpts) return addTab(tabOpts) end
+    function window:SelectTab(key)
+        local tab = resolveTab(key)
+        if tab then showTab(tab) end
+        return self
+    end
+    function window:GetTab(key) return resolveTab(key) end
+    function window:CreateSection(sectionName) return targetTab():CreateSection(sectionName) end
+    function window:CreateToggle(options) return targetTab():CreateToggle(options) end
+    function window:CreateSlider(options) return targetTab():CreateSlider(options) end
+    function window:CreateDropdown(options) return targetTab():CreateDropdown(options) end
+    function window:CreateButton(options) return targetTab():CreateButton(options) end
+    function window:CreateParagraph(options) return targetTab():CreateParagraph(options) end
+    function window:SetVisible(open) setOpen(open == true) end
+    function window:IsVisible() return win.Visible end
+    function window:Toggle() setOpen(not win.Visible) end
+    function window:GetFlag(name) return AstraX.Flags[name] end
+    function window:SetSubtitle(value)
+        local nextSubtitle = tostring(value or "")
+        subtitleLabel.Text = nextSubtitle
+        subtitleLabel.Visible = nextSubtitle ~= ""
+    end
+    window.Gui = gui
+
+    destroy = function()
+        if destroyed then return end
+        destroyed = true
+        transitionToken += 1
+        transitioning = false
+        bag:clear()
+        activeSlider = nil
+        drag = nil
+        if sizing then
+            sizing = nil
+        end
+        clearDestroy(destroy)
+        pcall(function() arrowGui:Destroy() end)
+        pcall(function() gui:Destroy() end)
+        if currentWindow == window then currentWindow = nil end
+    end
+    function window:Destroy() destroy() end
+
+    currentWindow = window
+    registerDestroy(destroy)
+    return window
+end
+
+-- ---------------------------------------------------------------------------
+-- Facade: AstraX:CreateWindow / CreateTab / CreateToggle / ...
+-- ---------------------------------------------------------------------------
+
+function AstraX:CreateWindow(opts)
+    if currentWindow then currentWindow:Destroy() end
+    return createWindow(opts)
+end
+
+function AstraX:GetWindow()
+    return currentWindow
+end
+
+function AstraX:CreateTab(tabOpts)
+    if not currentWindow then createWindow({}) end
+    return currentWindow:CreateTab(tabOpts)
+end
+
+function AstraX:SelectTab(key)
+    if currentWindow then return currentWindow:SelectTab(key) end
+    return nil
+end
+
+local function delegate(method)
+    return function(_, ...)
+        if not currentWindow then createWindow({}) end
+        return currentWindow[method](currentWindow, ...)
+    end
+end
+
+AstraX.CreateSection = delegate("CreateSection")
+AstraX.CreateToggle = delegate("CreateToggle")
+AstraX.CreateSlider = delegate("CreateSlider")
+AstraX.CreateDropdown = delegate("CreateDropdown")
+AstraX.CreateButton = delegate("CreateButton")
+AstraX.CreateParagraph = delegate("CreateParagraph")
+AstraX.SetVisible = delegate("SetVisible")
+
+function AstraX:IsVisible()
+    return currentWindow ~= nil and currentWindow:IsVisible()
+end
+
+function AstraX:Toggle()
+    if currentWindow then currentWindow:Toggle() end
+end
+
+function AstraX:Destroy()
+    if currentWindow then currentWindow:Destroy() end
+end
+
+function AstraX:GetFlag(name)
+    return AstraX.Flags[name]
+end
+
+return AstraX

@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "main": ".open-next/worker.js",
+  "name": "darksonwebsite",
+  // Kept in the past relative to today so workerd always accepts it.
+  "compatibility_date": "2026-06-01",
+  // nodejs_compat is required: the API routes use node:crypto
+  // (sha256/HMAC in src/libs/ip.ts, keys.ts, workink.ts).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  // Custom domains: wrangler creates the DNS records and certificates in the
+  // darkson.xyz zone on deploy. www -> apex 301 lives in src/middleware.ts.
+  "routes": [
+    { "pattern": "darkson.xyz", "custom_domain": true },
+    { "pattern": "www.darkson.xyz", "custom_domain": true }
+  ],
+  "workers_dev": true
+}
