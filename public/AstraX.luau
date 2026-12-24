@@ -49,6 +49,7 @@ local TWEEN_CLOSE = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirec
 local AstraX = {}
 AstraX.Flags = {}
 AstraX.Theme = table.clone(DEFAULT_THEME)
+AstraX.IsMobile = IS_MOBILE == true
 
 local currentWindow = nil
 
@@ -327,9 +328,9 @@ local function createWindow(opts)
         return desc, lines * 14
     end
 
-    local function addDescription(row, desc, descH, rightPad)
+    local function addDescription(row, desc, descH, rightPad, color)
         if not desc then return end
-        local label = text(row, desc, UDim2.fromOffset(0, 19), UDim2.new(1, -(rightPad or 4), 0, descH), 11, C.muted, FONT.regular)
+        local label = text(row, desc, UDim2.fromOffset(0, 19), UDim2.new(1, -(rightPad or 4), 0, descH), 11, color or C.muted, FONT.regular)
         label.Name = "Description"
         label.TextWrapped = true
         label.TextYAlignment = Enum.TextYAlignment.Top
@@ -350,11 +351,15 @@ local function createWindow(opts)
         end
         if flag then AstraX.Flags[flag] = state end
         local desc, descH = descriptionInfo(o.Description)
+        local warn = o.Warning == true or o.Danger == true
+        local labelColor = warn and C.danger or C.text
+        local onColor = warn and C.danger or C.blue
+        local offColor = warn and Color3.new(0.34, 0.13, 0.15) or C.track
 
         local row = nextRow(sub, desc and (26 + descH) or 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, C.text, FONT.medium)
-        addDescription(row, desc, descH, 42)
-        local sw = box("Switch", row, UDim2.new(1, -31, 0, 6), UDim2.fromOffset(30, 16), state and C.blue or C.track)
+        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, labelColor, FONT.medium)
+        addDescription(row, desc, descH, 42, warn and C.danger or C.muted)
+        local sw = box("Switch", row, UDim2.new(1, -31, 0, 6), UDim2.fromOffset(30, 16), state and onColor or offColor)
         round(sw, 8)
         local knob = box("Knob", sw, UDim2.fromOffset(state and 16 or 3, 3), UDim2.fromOffset(10, 10), C.text)
         round(knob, 5)
@@ -368,7 +373,7 @@ local function createWindow(opts)
             if nextState == state then return self end
             state = nextState
             if flag then AstraX.Flags[flag] = state end
-            anim(sw, { BackgroundColor3 = state and C.blue or C.track })
+            anim(sw, { BackgroundColor3 = state and onColor or offColor })
             anim(knob, { Position = UDim2.fromOffset(state and 16 or 3, 3) })
             if not silent then fire() end
             return self
@@ -935,6 +940,7 @@ local function createWindow(opts)
         local name = tostring(o.Name or "Grid")
         local items = type(o.Items) == "table" and o.Items or {}
         local columns = math.max(1, math.floor(tonumber(o.Columns) or 3))
+        if IS_MOBILE then columns = math.min(columns, 2) end
         local cellHeight = math.max(76, math.floor(tonumber(o.CellHeight) or 120))
         local gap = math.max(2, math.floor(tonumber(o.Gap) or 8))
         local listeners = {}
@@ -966,7 +972,7 @@ local function createWindow(opts)
             math.min(1, C.blue.G + 0.14),
             math.min(1, C.blue.B + 0.14)
         )
-        local btnH, labelH, topPad, bottomPad = 18, 16, 6, 6
+        local btnH, labelH, topPad, bottomPad = IS_MOBILE and 28 or 18, 16, 6, 6
         local btnY = cellHeight - bottomPad - btnH
         local labelY = btnY - labelH
         local thumbH = math.max(24, labelY - topPad - 2)
@@ -998,7 +1004,7 @@ local function createWindow(opts)
             button.Name = "Action"
             button.Text = tostring(data.ButtonText or o.ButtonText or "Spawn")
             button.Font = FONT.medium
-            button.TextSize = 11
+            button.TextSize = IS_MOBILE and 12 or 11
             button.TextColor3 = C.text
             button.BackgroundColor3 = C.blue
             button.BorderSizePixel = 0
