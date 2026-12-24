@@ -290,6 +290,13 @@ local function createWindow(opts)
         return sub.columns[index]
     end
 
+    local function pickColumnAt(sub, wanted)
+        local index = tonumber(wanted)
+        if not index then return pickColumn(sub) end
+        index = math.clamp(math.floor(index), 1, #sub.columns)
+        return sub.columns[index]
+    end
+
     local function createSectionCard(sub, name)
         local titled = name ~= nil and tostring(name) ~= ""
         local card = box(titled and tostring(name) or "Card", pickColumn(sub), UDim2.new(), UDim2.new(1, 0, 0, titled and 32 or 10), C.panel)
@@ -834,7 +841,7 @@ local function createWindow(opts)
             end)
             local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
             local ow, oh = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
-            local popupW, popupH = 220, 192
+            local popupW, popupH = 220, 232
             local x = math.clamp(anchor.X + trigger.AbsoluteSize.X - popupW, 0, math.max(0, ow - popupW))
             local top = anchor.Y + trigger.AbsoluteSize.Y + 4
             if top + popupH > oh then top = math.max(0, anchor.Y - popupH - 4) end
@@ -904,21 +911,41 @@ local function createWindow(opts)
             local hintText = text(popup, "HSV", UDim2.fromOffset(140, 162), UDim2.fromOffset(68, 20), 10, C.muted, FONT.medium)
             hintText.TextXAlignment = Enum.TextXAlignment.Right
             hintText.ZIndex = 83
+            local applyBtn = hit(popup, UDim2.fromOffset(140, 194), UDim2.fromOffset(68, 26))
+            applyBtn.Name = "Apply"
+            applyBtn.Text = "Apply"
+            applyBtn.Font = FONT.medium
+            applyBtn.TextSize = 12
+            applyBtn.TextColor3 = Color3.fromRGB(245, 246, 250)
+            applyBtn.BackgroundColor3 = C.blue
+            applyBtn.BackgroundTransparency = 0
+            applyBtn.AutoButtonColor = false
+            applyBtn.BorderSizePixel = 0
+            applyBtn.ZIndex = 84
+            round(applyBtn, 5)
+            local blueHover = Color3.new(math.min(1, C.blue.R + 0.12), math.min(1, C.blue.G + 0.12), math.min(1, C.blue.B + 0.12))
+            applyBtn.MouseEnter:Connect(function() anim(applyBtn, { BackgroundColor3 = blueHover }) end)
+            applyBtn.MouseLeave:Connect(function() anim(applyBtn, { BackgroundColor3 = C.blue }) end)
+            applyBtn.Activated:Connect(function()
+                local committed = Color3.fromHSV(h, s, v)
+                activeColor = nil
+                overlay:Destroy()
+                applyColor(committed, false)
+            end)
 
             local function renderPicker()
+                local draft = Color3.fromHSV(h, s, v)
                 satGrad.Color = ColorSequence.new({
                     ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
                     ColorSequenceKeypoint.new(1, Color3.fromHSV(h, 1, 1)),
                 })
                 svMarker.Position = UDim2.new(s, -5, 1 - v, -5)
                 hueMarker.Position = UDim2.new(h, -2, 0.5, -10)
-                hexText.Text = isColor3(value) and colorToHex(value) or "#------"
+                hexText.Text = colorToHex(draft)
             end
             renderPicker()
 
             local function emit()
-                local c = Color3.fromHSV(h, s, v)
-                applyColor(c, false)
                 renderPicker()
             end
             local function svAt(pos)
@@ -1076,7 +1103,7 @@ local function createWindow(opts)
         local o = type(opts2) == "table" and opts2 or { Content = tostring(opts2 or "") }
         local paragraphTitle = o.Title and tostring(o.Title) or nil
         local content = tostring(o.Content or o.Text or "")
-        local card = box("Paragraph", pickColumn(sub), UDim2.new(), UDim2.new(1, 0, 0, 20), C.panel)
+        local card = box("Paragraph", pickColumnAt(sub, o.Column), UDim2.new(), UDim2.new(1, 0, 0, 20), C.panel)
         round(card, 5)
         local y = 10
         if paragraphTitle and paragraphTitle ~= "" then
@@ -1098,17 +1125,146 @@ local function createWindow(opts)
         label.TextXAlignment = Enum.TextXAlignment.Left
         label.TextYAlignment = Enum.TextYAlignment.Top
         label.Position = UDim2.fromOffset(10, y)
-        label.Size = UDim2.new(1, -20, 0, 0)
-        label.AutomaticSize = Enum.AutomaticSize.Y
+        label.Size = UDim2.new(1, -20, 0, 18)
         label.Parent = card
+        local measuredWidth = -1
+        local function measureLabel()
+            local width = label.AbsoluteSize.X
+            if width < 1 then width = 200 end
+            if math.abs(width - measuredWidth) < 0.5 then return end
+            measuredWidth = width
+            local okM, bounds = pcall(function()
+                return TextService:GetTextSize(content, 14, FONT.regular, Vector2.new(width, 100000))
+            end)
+            local h = okM and typeof(bounds) == "Vector2" and math.ceil(bounds.Y) + 2 or 18
+            label.Size = UDim2.new(1, -20, 0, math.max(14, h))
+        end
         local function refresh()
+            measureLabel()
             local contentHeight = label.AbsoluteSize.Y
             if contentHeight <= 0 then contentHeight = 18 end
             card.Size = UDim2.new(1, 0, 0, y + contentHeight + 10)
         end
         refresh()
         label:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh)
+        card:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            local width = label.AbsoluteSize.X
+            if width >= 1 and math.abs(width - measuredWidth) >= 0.5 then refresh() end
+        end)
         return card
+    end
+
+    local function addCommunityCard(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or {}
+        local name = tostring(o.Name or "CommunityCard")
+        local heading = tostring(o.Title or "Join our community")
+        local subheading = tostring(o.Subheading or "")
+        local desc = tostring(o.Description or "")
+        local btnText = tostring(o.ButtonText or "Join")
+        local badge = tostring(o.Badge or string.sub(heading, 1, 1))
+        local listeners = {}
+        if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
+        local column = pickColumnAt(sub, o.Column)
+        local card = box(name, column, UDim2.new(), UDim2.new(1, 0, 0, 158), C.panel)
+        round(card, 6)
+        local glow = box("AccentBar", card, UDim2.fromOffset(0, 14), UDim2.fromOffset(3, 34), C.blue)
+        round(glow, 2)
+        local icon = box("Badge", card, UDim2.fromOffset(14, 12), UDim2.fromOffset(38, 38), C.blue)
+        round(icon, 9)
+        local iconText = text(icon, badge, UDim2.new(), UDim2.fromScale(1, 1), 17, Color3.fromRGB(245, 246, 250), FONT.bold)
+        iconText.TextXAlignment = Enum.TextXAlignment.Center
+        iconText.TextYAlignment = Enum.TextYAlignment.Center
+        local titleLabel = text(card, heading, UDim2.fromOffset(62, 12), UDim2.new(1, -74, 0, 22), 15, C.text, FONT.bold)
+        titleLabel.Name = "Title"
+        titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+        titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+        local subLabel = text(card, subheading, UDim2.fromOffset(62, 33), UDim2.new(1, -74, 0, 16), 11, C.muted, FONT.regular)
+        subLabel.Name = "Subheading"
+        subLabel.TextXAlignment = Enum.TextXAlignment.Left
+        subLabel.TextTruncate = Enum.TextTruncate.AtEnd
+        subLabel.Visible = subheading ~= ""
+        local label = Instance.new("TextLabel")
+        label.Name = "Description"
+        label.BackgroundTransparency = 1
+        label.Text = desc
+        label.Font = FONT.regular
+        label.TextSize = 12
+        label.TextColor3 = C.muted
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.TextYAlignment = Enum.TextYAlignment.Top
+        label.TextWrapped = true
+        label.Size = UDim2.new(1, -28, 0, 18)
+        label.Position = UDim2.fromOffset(14, 60)
+        label.ZIndex = 2
+        label.Parent = card
+        local measuredWidth = -1
+        local function measureDesc()
+            local width = label.AbsoluteSize.X
+            if width < 1 then width = 205 end
+            if math.abs(width - measuredWidth) < 0.5 then return end
+            measuredWidth = width
+            local okM, bounds = pcall(function()
+                return TextService:GetTextSize(desc, 12, FONT.regular, Vector2.new(width, 100000))
+            end)
+            local h = okM and typeof(bounds) == "Vector2" and math.ceil(bounds.Y) + 2 or 18
+            label.Size = UDim2.new(1, -28, 0, math.max(14, h))
+        end
+        local btn = hit(card, UDim2.new(0, 14, 1, -12), UDim2.new(1, -28, 0, 32))
+        btn.Name = "Action"
+        btn.Text = btnText
+        btn.Font = FONT.medium
+        btn.TextSize = 13
+        btn.TextColor3 = Color3.fromRGB(245, 246, 250)
+        btn.BackgroundColor3 = C.blue
+        btn.BackgroundTransparency = 0
+        btn.AutoButtonColor = false
+        btn.BorderSizePixel = 0
+        btn.AnchorPoint = Vector2.new(0, 1)
+        btn.Position = UDim2.new(0, 14, 1, -12)
+        btn.ZIndex = 3
+        round(btn, 5)
+        local hover = Color3.new(math.min(1, C.blue.R + 0.12), math.min(1, C.blue.G + 0.12), math.min(1, C.blue.B + 0.12))
+        local function paintHover(on)
+            local color = on and hover or C.blue
+            if typeof(color) == "Color3" then
+                btn.BackgroundColor3 = color
+                icon.BackgroundColor3 = color
+                glow.BackgroundColor3 = color
+            end
+        end
+        btn.MouseEnter:Connect(function() paintHover(true) end)
+        btn.MouseLeave:Connect(function() paintHover(false) end)
+        local function refresh()
+            measureDesc()
+            local descH = label.AbsoluteSize.Y
+            if descH <= 0 then descH = 18 end
+            local h = 60 + descH + 12 + 32 + 12
+            if h < 120 then h = 120 end
+            card.Size = UDim2.new(1, 0, 0, h)
+        end
+        refresh()
+        label:GetPropertyChangedSignal("AbsoluteSize"):Connect(refresh)
+        card:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            local width = label.AbsoluteSize.X
+            if width >= 1 and math.abs(width - measuredWidth) >= 0.5 then refresh() end
+        end)
+        local control = {}
+        function control:Get() return card end
+        function control:SetText(value) btn.Text = tostring(value or "") end
+        function control:SetDescription(value)
+            label.Text = tostring(value or "")
+            refresh()
+        end
+        function control:OnClick(fn)
+            if type(fn) == "function" then table.insert(listeners, fn) end
+            return control
+        end
+        function control:SetVisible(visible) card.Visible = visible == true; return control end
+        function control:Destroy() pcall(function() card:Destroy() end) end
+        btn.Activated:Connect(function()
+            for _, fn in ipairs(listeners) do safeCall(fn) end
+        end)
+        return control
     end
 
     -- Tabs -------------------------------------------------------------------
@@ -1259,6 +1415,7 @@ local function createWindow(opts)
         function tab:CreateColorpicker(options) return addColorpicker(defaultSub(self), options) end
         function tab:CreateGrid(options) return addGrid(defaultSub(self), options) end
         function tab:CreateParagraph(options) return addParagraph(defaultSub(self), options) end
+        function tab:CreateCommunityCard(options) return addCommunityCard(defaultSub(self), options) end
         return tab
     end
 
@@ -1432,6 +1589,22 @@ local function createWindow(opts)
         end
     end)
 
+    local function setTransitionChromeVisible(visible)
+        header.Visible = visible
+        side.Visible = visible
+        body.Visible = visible
+        if mobileButton then mobileButton.Visible = visible end
+    end
+
+    local function resetPagesScroll()
+        if not body then return end
+        for _, page in ipairs(body:GetDescendants()) do
+            if page:IsA("ScrollingFrame") then
+                page.CanvasPosition = Vector2.new(0, 0)
+            end
+        end
+    end
+
     setOpen = function(open)
         if destroyed or transitioning or open == win.Visible then return end
         if not open then
@@ -1443,15 +1616,18 @@ local function createWindow(opts)
         transitionToken += 1
         local token = transitionToken
         win.ClipsDescendants = true
+        setTransitionChromeVisible(false)
         if open then
             arrow.Visible = false
             win.Position = arrowTarget()
             win.Size = arrow.Size
             win.Rotation = -5
+            resetPagesScroll()
             win.Visible = true
             local tween = TweenService:Create(win, TWEEN_OPEN, { Position = savedPosition, Size = savedSize, Rotation = savedRotation })
             tween.Completed:Connect(function()
                 if token ~= transitionToken or destroyed then return end
+                setTransitionChromeVisible(true)
                 win.ClipsDescendants = originalClip
                 transitioning = false
             end)
@@ -1464,6 +1640,7 @@ local function createWindow(opts)
                 win.Visible = false
                 win.Position, win.Size, win.Rotation = savedPosition, savedSize, savedRotation
                 arrow.Visible = true
+                setTransitionChromeVisible(true)
                 win.ClipsDescendants = originalClip
                 transitioning = false
             end)
@@ -1636,6 +1813,7 @@ local function createWindow(opts)
     function window:CreateColorpicker(options) return targetTab():CreateColorpicker(options) end
     function window:CreateGrid(options) return targetTab():CreateGrid(options) end
     function window:CreateParagraph(options) return targetTab():CreateParagraph(options) end
+    function window:CreateCommunityCard(options) return targetTab():CreateCommunityCard(options) end
     function window:SetVisible(open) setOpen(open == true) end
     function window:IsVisible() return win.Visible end
     function window:Toggle() setOpen(not win.Visible) end
@@ -1770,6 +1948,7 @@ AstraX.CreateInput = delegate("CreateInput")
 AstraX.CreateColorpicker = delegate("CreateColorpicker")
 AstraX.CreateGrid = delegate("CreateGrid")
 AstraX.CreateParagraph = delegate("CreateParagraph")
+AstraX.CreateCommunityCard = delegate("CreateCommunityCard")
 AstraX.SetVisible = delegate("SetVisible")
 
 function AstraX:IsVisible()
