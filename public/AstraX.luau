@@ -248,11 +248,6 @@ local function createWindow(opts)
     local subtitleLabel = text(header, subtitle, UDim2.fromOffset(dividerX + 10, 0), UDim2.fromOffset(subtitleWidth, 41), 12, C.muted, FONT.medium)
     subtitleLabel.Name = "Subtitle"
     subtitleLabel.Visible = subtitle ~= ""
-    local keyLabel = text(header, toggleKey and toggleKey.Name or "", UDim2.new(1, -110, 0, 0), UDim2.fromOffset(68, 41), 12, C.muted, FONT.medium)
-    keyLabel.TextXAlignment = Enum.TextXAlignment.Right
-    if toggleKey == false or toggleKey == nil or IS_MOBILE then
-        keyLabel.Visible = false
-    end
     box("Divider", win, UDim2.fromOffset(0, 42), UDim2.new(1, 0, 0, 1), C.line)
 
     -- Navigation -------------------------------------------------------------
@@ -352,14 +347,12 @@ local function createWindow(opts)
         if flag then AstraX.Flags[flag] = state end
         local desc, descH = descriptionInfo(o.Description)
         local warn = o.Warning == true or o.Danger == true
-        local labelColor = warn and C.danger or C.text
-        local onColor = warn and C.danger or C.blue
-        local offColor = warn and Color3.new(0.34, 0.13, 0.15) or C.track
-
         local row = nextRow(sub, desc and (26 + descH) or 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, labelColor, FONT.medium)
+        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, warn and C.danger or C.text, FONT.medium)
         addDescription(row, desc, descH, 42, warn and C.danger or C.muted)
-        local sw = box("Switch", row, UDim2.new(1, -31, 0, 6), UDim2.fromOffset(30, 16), state and onColor or offColor)
+        local function onColor() return warn and C.danger or C.blue end
+        local function offColor() return warn and Color3.new(0.34, 0.13, 0.15) or C.track end
+        local sw = box("Switch", row, UDim2.new(1, -31, 0, 6), UDim2.fromOffset(30, 16), state and onColor() or offColor())
         round(sw, 8)
         local knob = box("Knob", sw, UDim2.fromOffset(state and 16 or 3, 3), UDim2.fromOffset(10, 10), C.text)
         round(knob, 5)
@@ -373,7 +366,7 @@ local function createWindow(opts)
             if nextState == state then return self end
             state = nextState
             if flag then AstraX.Flags[flag] = state end
-            anim(sw, { BackgroundColor3 = state and onColor or offColor })
+            anim(sw, { BackgroundColor3 = state and onColor() or offColor() })
             anim(knob, { Position = UDim2.fromOffset(state and 16 or 3, 3) })
             if not silent then fire() end
             return self
@@ -654,6 +647,52 @@ local function createWindow(opts)
         local control = {}
         function control:SetText(value) button.Text = tostring(value) end
         function control:SetVisible(visible) row.Visible = visible == true end
+        function control:Destroy()
+            if row and row.Parent then row:Destroy() end
+        end
+        return control
+    end
+
+    local function addActionRow(sub, opts2)
+        local o = type(opts2) == "table" and opts2 or {}
+        local name = tostring(o.Name or o.Title or "Row")
+        local actions = type(o.Actions) == "table" and o.Actions or {}
+        local row = nextRow(sub, 30)
+        local nameLabel = text(row, name, UDim2.fromOffset(6, 0), UDim2.new(1, -146, 0, 18), 13, C.text, FONT.medium)
+        nameLabel.Name = "RowLabel"
+        nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+        local buttons = {}
+        local count = math.max(1, math.min(#actions, 2))
+        local btnW = count == 2 and 64 or 88
+        for index = 1, count do
+            local action = type(actions[index]) == "table" and actions[index] or { Text = tostring(actions[index] or "Run") }
+            local btn = hit(row, UDim2.new(1, -(btnW + 6) * (count - index + 1) - 2, 0, 1), UDim2.fromOffset(btnW, 25))
+            btn.Name = "Action" .. tostring(index)
+            btn.Text = tostring(action.Text or action.Title or "Run")
+            btn.Font = FONT.medium
+            btn.TextSize = 12
+            btn.TextColor3 = C.text
+            btn.BackgroundColor3 = C.track
+            btn.BackgroundTransparency = 0
+            btn.BorderSizePixel = 0
+            round(btn, 5)
+            btn.MouseEnter:Connect(function() anim(btn, { BackgroundColor3 = C.selected }) end)
+            btn.MouseLeave:Connect(function() anim(btn, { BackgroundColor3 = C.track }) end)
+            btn.Activated:Connect(function()
+                if type(action.Callback) == "function" then safeCall(action.Callback) end
+            end)
+            buttons[index] = btn
+        end
+        local control = {}
+        function control:SetName(value) nameLabel.Text = tostring(value or "") end
+        function control:SetActionText(index, value)
+            local btn = buttons[tonumber(index) or 1]
+            if btn then btn.Text = tostring(value or "") end
+        end
+        function control:SetVisible(visible) row.Visible = visible == true end
+        function control:Destroy()
+            if row and row.Parent then row:Destroy() end
+        end
         return control
     end
 
@@ -967,11 +1006,13 @@ local function createWindow(opts)
         grid.FillDirectionMaxCells = columns
         grid.Parent = holder
 
-        local hoverColor = Color3.new(
-            math.min(1, C.blue.R + 0.14),
-            math.min(1, C.blue.G + 0.14),
-            math.min(1, C.blue.B + 0.14)
-        )
+        local function hoverColor()
+            return Color3.new(
+                math.min(1, C.blue.R + 0.14),
+                math.min(1, C.blue.G + 0.14),
+                math.min(1, C.blue.B + 0.14)
+            )
+        end
         local btnH, labelH, topPad, bottomPad = IS_MOBILE and 28 or 18, 16, 6, 6
         local btnY = cellHeight - bottomPad - btnH
         local labelY = btnY - labelH
@@ -1013,7 +1054,7 @@ local function createWindow(opts)
             button.Size = UDim2.new(1, -12, 0, btnH)
             button.Parent = cell
             round(button, 4)
-            button.MouseEnter:Connect(function() button.BackgroundColor3 = hoverColor end)
+            button.MouseEnter:Connect(function() button.BackgroundColor3 = hoverColor() end)
             button.MouseLeave:Connect(function() button.BackgroundColor3 = C.blue end)
             button.Activated:Connect(function()
                 for _, fn in ipairs(listeners) do safeCall(fn, data, index) end
@@ -1213,6 +1254,7 @@ local function createWindow(opts)
         function tab:CreateSlider(options) return addSlider(defaultSub(self), options) end
         function tab:CreateDropdown(options) return addDropdown(defaultSub(self), options) end
         function tab:CreateButton(options) return addButton(defaultSub(self), options) end
+        function tab:CreateActionRow(options) return addActionRow(defaultSub(self), options) end
         function tab:CreateInput(options) return addInput(defaultSub(self), options) end
         function tab:CreateColorpicker(options) return addColorpicker(defaultSub(self), options) end
         function tab:CreateGrid(options) return addGrid(defaultSub(self), options) end
@@ -1435,13 +1477,23 @@ local function createWindow(opts)
         mobileButton.Activated:Connect(function() setOpen(true) end)
     end
 
-    if toggleKey then
-        bag:add(UserInputService.InputBegan:Connect(function(input)
-            if input.KeyCode == toggleKey and not UserInputService:GetFocusedTextBox() then
-                setOpen(not win.Visible)
-            end
-        end))
+    local toggleConn = nil
+    local function bindToggleKey(keyCode)
+        if toggleConn then
+            pcall(function() toggleConn:Disconnect() end)
+            toggleConn = nil
+        end
+        toggleKey = keyCode or nil
+        if toggleKey then
+            toggleConn = UserInputService.InputBegan:Connect(function(input)
+                if destroyed or input.KeyCode ~= toggleKey then return end
+                if not UserInputService:GetFocusedTextBox() then
+                    setOpen(not win.Visible)
+                end
+            end)
+        end
     end
+    bindToggleKey(toggleKey)
 
     -- Resize -----------------------------------------------------------------
     local corners = IS_MOBILE and { { 1, 1, 1, 1 } } or { { 0, 0, -1, -1 }, { 1, 0, 1, -1 }, { 0, 1, -1, 1 }, { 1, 1, 1, 1 } }
@@ -1579,6 +1631,7 @@ local function createWindow(opts)
     function window:CreateSlider(options) return targetTab():CreateSlider(options) end
     function window:CreateDropdown(options) return targetTab():CreateDropdown(options) end
     function window:CreateButton(options) return targetTab():CreateButton(options) end
+    function window:CreateActionRow(options) return targetTab():CreateActionRow(options) end
     function window:CreateInput(options) return targetTab():CreateInput(options) end
     function window:CreateColorpicker(options) return targetTab():CreateColorpicker(options) end
     function window:CreateGrid(options) return targetTab():CreateGrid(options) end
@@ -1592,6 +1645,60 @@ local function createWindow(opts)
         subtitleLabel.Text = nextSubtitle
         subtitleLabel.Visible = nextSubtitle ~= ""
     end
+    function window:SetKeybind(keyCode)
+        bindToggleKey(keyCode or nil)
+        return self
+    end
+    function window:GetKeybind()
+        return toggleKey
+    end
+    function window:SetTheme(key, value)
+        if type(key) == "table" then
+            for themeKey, themeValue in pairs(key) do
+                window:SetTheme(themeKey, themeValue)
+            end
+            return self
+        end
+        if type(key) ~= "string" or DEFAULT_THEME[key] == nil or not isColor3(value) then
+            return self
+        end
+        local oldValue = C[key]
+        if oldValue == value then
+            AstraX.Theme[key] = value
+            return self
+        end
+        C[key] = value
+        AstraX.Theme[key] = value
+        local function remap(container)
+            if not container then return end
+            for _, d in ipairs(container:GetDescendants()) do
+                if d:IsA("GuiObject") then
+                    if d.BackgroundColor3 == oldValue then d.BackgroundColor3 = value end
+                    if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                        if d.TextColor3 == oldValue then d.TextColor3 = value end
+                        if d:IsA("TextBox") and d.PlaceholderColor3 == oldValue then d.PlaceholderColor3 = value end
+                    end
+                    if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                        if d.ImageColor3 == oldValue then d.ImageColor3 = value end
+                    end
+                    if d:IsA("ScrollingFrame") and d.ScrollBarImageColor3 == oldValue then
+                        d.ScrollBarImageColor3 = value
+                    end
+                end
+                if d:IsA("UIStroke") then
+                    if d.Color == oldValue then d.Color = value end
+                end
+            end
+        end
+        remap(gui)
+        remap(arrowGui)
+        return self
+    end
+    function window:GetTheme()
+        local copy = {}
+        for themeKey, themeValue in pairs(C) do copy[themeKey] = themeValue end
+        return copy
+    end
     window.Gui = gui
     window.ArrowGui = arrowGui
 
@@ -1601,6 +1708,10 @@ local function createWindow(opts)
         transitionToken += 1
         transitioning = false
         bag:clear()
+        if toggleConn then
+            pcall(function() toggleConn:Disconnect() end)
+            toggleConn = nil
+        end
         activeSlider = nil
         activeColor = nil
         drag = nil
@@ -1654,6 +1765,7 @@ AstraX.CreateToggle = delegate("CreateToggle")
 AstraX.CreateSlider = delegate("CreateSlider")
 AstraX.CreateDropdown = delegate("CreateDropdown")
 AstraX.CreateButton = delegate("CreateButton")
+AstraX.CreateActionRow = delegate("CreateActionRow")
 AstraX.CreateInput = delegate("CreateInput")
 AstraX.CreateColorpicker = delegate("CreateColorpicker")
 AstraX.CreateGrid = delegate("CreateGrid")
