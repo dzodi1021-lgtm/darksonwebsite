@@ -1566,18 +1566,22 @@ local function createWindow(opts)
     end)
 
     local function arrowTarget()
+        if IS_MOBILE then
+            local view = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(720, 440)
+            local w = math.min(720, math.max(240, view.X - 20))
+            return UDim2.new(0.5, -w / 2, 0, 56)
+        end
         local pos = arrow.AbsolutePosition - origin.AbsolutePosition
         return UDim2.fromOffset(pos.X, pos.Y)
     end
 
     savedPosition, savedSize, savedRotation = win.Position, win.Size, win.Rotation
     local originalClip = win.ClipsDescendants
-    arrow.Visible = not win.Visible
+    arrow.Visible = (not IS_MOBILE) and not win.Visible
 
     -- Input ------------------------------------------------------------------
     local grip = hit(header, UDim2.new(), UDim2.fromScale(1, 1))
     grip.InputBegan:Connect(function(input)
-        if IS_MOBILE then return end
         if win:GetAttribute("Resizing") then return end
         if transitioning then return end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -1593,7 +1597,7 @@ local function createWindow(opts)
         header.Visible = visible
         side.Visible = visible
         body.Visible = visible
-        if mobileButton then mobileButton.Visible = visible end
+        if mobileButton then mobileButton.Visible = visible and not win.Visible end
     end
 
     local function resetPagesScroll()
@@ -1639,7 +1643,7 @@ local function createWindow(opts)
                 if token ~= transitionToken or destroyed then return end
                 win.Visible = false
                 win.Position, win.Size, win.Rotation = savedPosition, savedSize, savedRotation
-                arrow.Visible = true
+                arrow.Visible = not IS_MOBILE
                 setTransitionChromeVisible(true)
                 win.ClipsDescendants = originalClip
                 transitioning = false
