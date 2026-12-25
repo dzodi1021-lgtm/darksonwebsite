@@ -34,7 +34,7 @@ local DEFAULT_THEME = {
     line = Color3.fromRGB(43, 46, 53),
     text = Color3.fromRGB(231, 233, 238),
     muted = Color3.fromRGB(151, 157, 170),
-    blue = Color3.fromRGB(84, 134, 233),
+    blue = Color3.fromRGB(255, 255, 255),
     slider = Color3.fromRGB(255, 255, 255),
     track = Color3.fromRGB(51, 55, 64),
     header = Color3.fromRGB(28, 30, 35),
@@ -342,6 +342,26 @@ local function createWindow(opts)
 
     -- Controls ---------------------------------------------------------------
 
+    local themeHooks = {}
+    local function accentLum(color)
+        return color.R * 0.299 + color.G * 0.587 + color.B * 0.114
+    end
+    local function accentContrast(color)
+        if accentLum(color) > 0.6 then return Color3.fromRGB(18, 19, 22) end
+        return Color3.fromRGB(245, 246, 250)
+    end
+    local function accentHover(color, amount)
+        local delta = tonumber(amount) or 0.12
+        if accentLum(color) > 0.72 then
+            return Color3.new(color.R * (1 - delta * 1.4), color.G * (1 - delta * 1.4), color.B * (1 - delta * 1.4))
+        end
+        return Color3.new(
+            math.min(1, color.R + delta),
+            math.min(1, color.G + delta),
+            math.min(1, color.B + delta)
+        )
+    end
+
     local function addToggle(sub, opts2)
         local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
         local name = tostring(o.Name or "Toggle")
@@ -362,10 +382,16 @@ local function createWindow(opts)
         local function offColor() return warn and Color3.new(0.34, 0.13, 0.15) or C.track end
         local sw = box("Switch", row, UDim2.new(1, -31, 0, 6), UDim2.fromOffset(30, 16), state and onColor() or offColor())
         round(sw, 8)
-        local knob = box("Knob", sw, UDim2.fromOffset(state and 16 or 3, 3), UDim2.fromOffset(10, 10), C.text)
+        local knob = box("Knob", sw, UDim2.fromOffset(state and 16 or 3, 3), UDim2.fromOffset(10, 10), accentContrast(state and onColor() or offColor()))
         round(knob, 5)
 
         local control = {}
+        local function paintToggle()
+            local track = state and onColor() or offColor()
+            sw.BackgroundColor3 = track
+            knob.BackgroundColor3 = accentContrast(track)
+        end
+        table.insert(themeHooks, paintToggle)
         local function fire()
             for _, fn in ipairs(listeners) do safeCall(fn, state) end
         end
@@ -375,6 +401,7 @@ local function createWindow(opts)
             state = nextState
             if flag then AstraX.Flags[flag] = state end
             anim(sw, { BackgroundColor3 = state and onColor() or offColor() })
+            knob.BackgroundColor3 = accentContrast(state and onColor() or offColor())
             anim(knob, { Position = UDim2.fromOffset(state and 16 or 3, 3) })
             if not silent then fire() end
             return self
@@ -848,6 +875,7 @@ local function createWindow(opts)
             if top + popupH > oh then top = math.max(0, anchor.Y - popupH - 4) end
             local popup = box("ColorPicker", overlay, UDim2.fromOffset(x, top), UDim2.fromOffset(popupW, popupH), C.header)
             popup.ZIndex = 82
+            popup.Active = true
             round(popup, 6)
             local edge = Instance.new("UIStroke")
             edge.Color = C.line
@@ -861,6 +889,7 @@ local function createWindow(opts)
 
             local sv = box("SV", popup, UDim2.fromOffset(12, 12), UDim2.fromOffset(196, 120), Color3.fromRGB(255, 255, 255))
             sv.ZIndex = 83
+            sv.Active = true
             round(sv, 4)
             local sat = box("Sat", sv, UDim2.new(), UDim2.fromScale(1, 1), Color3.fromRGB(255, 255, 255))
             sat.ZIndex = 84
@@ -889,6 +918,7 @@ local function createWindow(opts)
 
             local hue = box("Hue", popup, UDim2.fromOffset(12, 140), UDim2.fromOffset(196, 14), Color3.fromRGB(255, 255, 255))
             hue.ZIndex = 83
+            hue.Active = true
             round(hue, 4)
             local hueGrad = Instance.new("UIGradient")
             hueGrad.Name = "HueGradient"
@@ -917,14 +947,14 @@ local function createWindow(opts)
             applyBtn.Text = "Apply"
             applyBtn.Font = FONT.medium
             applyBtn.TextSize = 12
-            applyBtn.TextColor3 = Color3.fromRGB(245, 246, 250)
+            applyBtn.TextColor3 = accentContrast(C.blue)
             applyBtn.BackgroundColor3 = C.blue
             applyBtn.BackgroundTransparency = 0
             applyBtn.AutoButtonColor = false
             applyBtn.BorderSizePixel = 0
             applyBtn.ZIndex = 84
             round(applyBtn, 5)
-            local blueHover = Color3.new(math.min(1, C.blue.R + 0.12), math.min(1, C.blue.G + 0.12), math.min(1, C.blue.B + 0.12))
+            local blueHover = accentHover(C.blue, 0.12)
             applyBtn.MouseEnter:Connect(function() anim(applyBtn, { BackgroundColor3 = blueHover }) end)
             applyBtn.MouseLeave:Connect(function() anim(applyBtn, { BackgroundColor3 = C.blue }) end)
             applyBtn.Activated:Connect(function()
@@ -1035,11 +1065,7 @@ local function createWindow(opts)
         grid.Parent = holder
 
         local function hoverColor()
-            return Color3.new(
-                math.min(1, C.blue.R + 0.14),
-                math.min(1, C.blue.G + 0.14),
-                math.min(1, C.blue.B + 0.14)
-            )
+            return accentHover(C.blue, 0.14)
         end
         local btnH, labelH, topPad, bottomPad = IS_MOBILE and 28 or 18, 16, 6, 6
         local btnY = cellHeight - bottomPad - btnH
@@ -1074,7 +1100,7 @@ local function createWindow(opts)
             button.Text = tostring(data.ButtonText or o.ButtonText or "Spawn")
             button.Font = FONT.medium
             button.TextSize = IS_MOBILE and 12 or 11
-            button.TextColor3 = C.text
+            button.TextColor3 = accentContrast(C.blue)
             button.BackgroundColor3 = C.blue
             button.BorderSizePixel = 0
             button.AutoButtonColor = false
@@ -1089,6 +1115,15 @@ local function createWindow(opts)
             end)
             cells[index] = { cell = cell, image = image, label = label, button = button, data = data }
         end
+        table.insert(themeHooks, function()
+            local accent = C.blue
+            for _, entry in ipairs(cells) do
+                if entry.button then
+                    entry.button.BackgroundColor3 = accent
+                    entry.button.TextColor3 = accentContrast(accent)
+                end
+            end
+        end)
 
         local control = {}
         function control:GetItems() return cells end
@@ -1169,9 +1204,10 @@ local function createWindow(opts)
         local column = pickColumnAt(sub, o.Column)
         local card = box(name, column, UDim2.new(), UDim2.new(1, 0, 0, 158), C.panel)
         round(card, 6)
+        local BADGE_TILE = Color3.fromRGB(88, 101, 242)
         local glow = box("AccentBar", card, UDim2.fromOffset(0, 14), UDim2.fromOffset(3, 34), C.blue)
         round(glow, 2)
-        local icon = box("Badge", card, UDim2.fromOffset(14, 12), UDim2.fromOffset(38, 38), C.blue)
+        local icon = box("Badge", card, UDim2.fromOffset(14, 12), UDim2.fromOffset(38, 38), BADGE_TILE)
         round(icon, 9)
         if badgeImage ~= "" then
             local image = Instance.new("ImageLabel")
@@ -1179,7 +1215,6 @@ local function createWindow(opts)
             image.BackgroundTransparency = 1
             image.BorderSizePixel = 0
             image.Image = badgeImage
-            image.ImageColor3 = Color3.new(1, 1, 1)
             image.ScaleType = Enum.ScaleType.Fit
             image.Size = UDim2.fromScale(1.25, 1.25)
             image.Position = UDim2.fromScale(-0.125, -0.125)
@@ -1230,7 +1265,7 @@ local function createWindow(opts)
         btn.Text = btnText
         btn.Font = FONT.medium
         btn.TextSize = 13
-        btn.TextColor3 = Color3.fromRGB(245, 246, 250)
+        btn.TextColor3 = accentContrast(C.blue)
         btn.BackgroundColor3 = C.blue
         btn.BackgroundTransparency = 0
         btn.AutoButtonColor = false
@@ -1239,15 +1274,20 @@ local function createWindow(opts)
         btn.Position = UDim2.new(0, 14, 1, -12)
         btn.ZIndex = 3
         round(btn, 5)
-        local hover = Color3.new(math.min(1, C.blue.R + 0.12), math.min(1, C.blue.G + 0.12), math.min(1, C.blue.B + 0.12))
+        local hover = accentHover(C.blue)
         local function paintHover(on)
             local color = on and hover or C.blue
             if typeof(color) == "Color3" then
                 btn.BackgroundColor3 = color
-                icon.BackgroundColor3 = color
                 glow.BackgroundColor3 = color
             end
         end
+        table.insert(themeHooks, function()
+            local accent = C.blue
+            btn.BackgroundColor3 = accent
+            btn.TextColor3 = accentContrast(accent)
+            glow.BackgroundColor3 = accent
+        end)
         btn.MouseEnter:Connect(function() paintHover(true) end)
         btn.MouseLeave:Connect(function() paintHover(false) end)
         local function refresh()
@@ -1877,7 +1917,7 @@ local function createWindow(opts)
                         if d:IsA("TextBox") and d.PlaceholderColor3 == oldValue then d.PlaceholderColor3 = value end
                     end
                     if d:IsA("ImageLabel") or d:IsA("ImageButton") then
-                        if d.ImageColor3 == oldValue then d.ImageColor3 = value end
+                        if d:GetAttribute("KeepImageColor") ~= true and d.ImageColor3 == oldValue then d.ImageColor3 = value end
                     end
                     if d:IsA("ScrollingFrame") and d.ScrollBarImageColor3 == oldValue then
                         d.ScrollBarImageColor3 = value
@@ -1890,6 +1930,7 @@ local function createWindow(opts)
         end
         remap(gui)
         remap(arrowGui)
+        for _, hook in ipairs(themeHooks) do safeCall(hook) end
         return self
     end
     function window:GetTheme()
