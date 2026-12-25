@@ -859,14 +859,6 @@ local function createWindow(opts)
             local overlay = box("ColorPickerOverlay", gui, UDim2.new(), UDim2.fromScale(1, 1), C.base)
             overlay.BackgroundTransparency = 1
             overlay.ZIndex = 80
-            local outside = hit(overlay, UDim2.new(), UDim2.fromScale(1, 1))
-            outside.ZIndex = 81
-            outside.InputBegan:Connect(function(input)
-                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                    activeColor = nil
-                    overlay:Destroy()
-                end
-            end)
             local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
             local ow, oh = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
             local popupW, popupH = 220, 232
@@ -880,6 +872,33 @@ local function createWindow(opts)
             local edge = Instance.new("UIStroke")
             edge.Color = C.line
             edge.Parent = popup
+
+            -- Dismiss only on a press that is truly outside the popup and the trigger.
+            -- A hit-test TextButton underneath let presses on SV/Hue fall through and close
+            -- the picker; checking the pointer against the popup rect is hit-test proof.
+            local dismissConn
+            dismissConn = UserInputService.InputBegan:Connect(function(input)
+                if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+                local pos
+                if input.UserInputType == Enum.UserInputType.Touch then
+                    pos = Vector2.new(input.Position.X, input.Position.Y)
+                else
+                    pos = UserInputService:GetMouseLocation()
+                end
+                local base = overlay.AbsolutePosition
+                local px, py = base.X + x, base.Y + top
+                if pos.X >= px and pos.X <= px + popupW and pos.Y >= py and pos.Y <= py + popupH then return end
+                local tp, ts = trigger.AbsolutePosition, trigger.AbsoluteSize
+                if pos.X >= tp.X and pos.X <= tp.X + ts.X and pos.Y >= tp.Y and pos.Y <= tp.Y + ts.Y then return end
+                activeColor = nil
+                overlay:Destroy()
+            end)
+            overlay.Destroying:Connect(function()
+                if dismissConn then
+                    dismissConn:Disconnect()
+                    dismissConn = nil
+                end
+            end)
 
             local h, s, v = 0, 1, 1
             if isColor3(value) then
@@ -1204,7 +1223,7 @@ local function createWindow(opts)
         local column = pickColumnAt(sub, o.Column)
         local card = box(name, column, UDim2.new(), UDim2.new(1, 0, 0, 158), C.panel)
         round(card, 6)
-        local BADGE_TILE = Color3.fromRGB(88, 101, 242)
+        local BADGE_TILE = Color3.fromRGB(0, 0, 0)
         local glow = box("AccentBar", card, UDim2.fromOffset(0, 14), UDim2.fromOffset(3, 34), C.blue)
         round(glow, 2)
         local icon = box("Badge", card, UDim2.fromOffset(14, 12), UDim2.fromOffset(38, 38), BADGE_TILE)
