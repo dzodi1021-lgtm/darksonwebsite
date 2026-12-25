@@ -35,6 +35,7 @@ local DEFAULT_THEME = {
     text = Color3.fromRGB(231, 233, 238),
     muted = Color3.fromRGB(151, 157, 170),
     blue = Color3.fromRGB(84, 134, 233),
+    slider = Color3.fromRGB(255, 255, 255),
     track = Color3.fromRGB(51, 55, 64),
     header = Color3.fromRGB(28, 30, 35),
     selected = Color3.fromRGB(35, 42, 55),
@@ -439,7 +440,7 @@ local function createWindow(opts)
         local area = hit(row, UDim2.fromOffset(0, trackY - 5), UDim2.new(1, 0, 0, 22))
         local track = box("Track", area, UDim2.new(0, 0, 0.5, -2), UDim2.new(1, 0, 0, 3), C.track)
         round(track, 2)
-        local fill = box("Fill", track, UDim2.new(), UDim2.fromScale(0, 1), C.blue)
+        local fill = box("Fill", track, UDim2.new(), UDim2.fromScale(0, 1), C.slider)
         round(fill, 2)
         local thumb = box("Thumb", track, UDim2.new(0, -5, 0.5, -5), UDim2.fromOffset(10, 10), C.text)
         round(thumb, 5)
@@ -1162,6 +1163,7 @@ local function createWindow(opts)
         local desc = tostring(o.Description or "")
         local btnText = tostring(o.ButtonText or "Join")
         local badge = tostring(o.Badge or string.sub(heading, 1, 1))
+        local badgeImage = tostring(o.BadgeImage or "")
         local listeners = {}
         if type(o.Callback) == "function" then table.insert(listeners, o.Callback) end
         local column = pickColumnAt(sub, o.Column)
@@ -1171,9 +1173,23 @@ local function createWindow(opts)
         round(glow, 2)
         local icon = box("Badge", card, UDim2.fromOffset(14, 12), UDim2.fromOffset(38, 38), C.blue)
         round(icon, 9)
-        local iconText = text(icon, badge, UDim2.new(), UDim2.fromScale(1, 1), 17, Color3.fromRGB(245, 246, 250), FONT.bold)
-        iconText.TextXAlignment = Enum.TextXAlignment.Center
-        iconText.TextYAlignment = Enum.TextYAlignment.Center
+        if badgeImage ~= "" then
+            local image = Instance.new("ImageLabel")
+            image.Name = "BadgeImage"
+            image.BackgroundTransparency = 1
+            image.BorderSizePixel = 0
+            image.Image = badgeImage
+            image.ImageColor3 = Color3.new(1, 1, 1)
+            image.ScaleType = Enum.ScaleType.Fit
+            image.Size = UDim2.fromScale(1.25, 1.25)
+            image.Position = UDim2.fromScale(-0.125, -0.125)
+            image.ZIndex = 2
+            image.Parent = icon
+        else
+            local iconText = text(icon, badge, UDim2.new(), UDim2.fromScale(1, 1), 17, Color3.fromRGB(245, 246, 250), FONT.bold)
+            iconText.TextXAlignment = Enum.TextXAlignment.Center
+            iconText.TextYAlignment = Enum.TextYAlignment.Center
+        end
         local titleLabel = text(card, heading, UDim2.fromOffset(62, 12), UDim2.new(1, -74, 0, 22), 15, C.text, FONT.bold)
         titleLabel.Name = "Title"
         titleLabel.TextXAlignment = Enum.TextXAlignment.Left
