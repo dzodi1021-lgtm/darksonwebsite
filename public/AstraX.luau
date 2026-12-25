@@ -16,6 +16,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local TextService = game:GetService("TextService")
+local GuiService = game:GetService("GuiService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -53,6 +54,30 @@ AstraX.Theme = table.clone(DEFAULT_THEME)
 AstraX.IsMobile = IS_MOBILE == true
 
 local currentWindow = nil
+
+-- Every pointer consumer (sliders, color picker, drag, resize, dismiss) shares
+-- one coordinate space: the one GuiObject.AbsolutePosition uses. Live check on
+-- desktop: InputObject.Position already has the topbar inset removed (it equals
+-- PlayerGui Mouse.X/Y and AbsolutePosition), whereas GetMouseLocation() is in
+-- screen space and needs the inset subtracted.
+local function pointerPosition(input)
+    local p = input and input.Position
+    if p ~= nil then
+        return Vector2.new(tonumber(p.X) or 0, tonumber(p.Y) or 0)
+    end
+    local ok, gml = pcall(function() return UserInputService:GetMouseLocation() end)
+    if ok and gml ~= nil then
+        local x, y = tonumber(gml.X) or 0, tonumber(gml.Y) or 0
+        local okInset, inset = pcall(function() return GuiService:GetGuiInset() end)
+        if okInset and inset ~= nil then
+            x = x - (tonumber(inset.X) or 0)
+            y = y - (tonumber(inset.Y) or 0)
+        end
+        return Vector2.new(x, y)
+    end
+    local mouse = LocalPlayer:GetMouse()
+    return Vector2.new(tonumber(mouse.X) or 0, tonumber(mouse.Y) or 0)
+end
 
 -- ---------------------------------------------------------------------------
 -- Instance helpers
@@ -324,16 +349,20 @@ local function createWindow(opts)
         return row
     end
 
+    local DESC_SIZE = IS_MOBILE and 12 or 11
+    local DESC_LINE = IS_MOBILE and 15 or 14
+    local DESC_Y = IS_MOBILE and 22 or 19
+
     local function descriptionInfo(desc)
         if type(desc) ~= "string" or desc == "" then return nil, 0 end
-        local measured = TextService:GetTextSize(desc, 11, FONT.regular, Vector2.new(210, 1000))
-        local lines = math.clamp(math.ceil(measured.Y / 14), 1, 8)
-        return desc, lines * 14
+        local measured = TextService:GetTextSize(desc, DESC_SIZE, FONT.regular, Vector2.new(IS_MOBILE and 150 or 210, 1000))
+        local lines = math.clamp(math.ceil(measured.Y / DESC_LINE), 1, 8)
+        return desc, lines * DESC_LINE
     end
 
-    local function addDescription(row, desc, descH, rightPad, color)
+    local function addDescription(row, desc, descH, rightPad, color, yOffset)
         if not desc then return end
-        local label = text(row, desc, UDim2.fromOffset(0, 19), UDim2.new(1, -(rightPad or 4), 0, descH), 11, color or C.muted, FONT.regular)
+        local label = text(row, desc, UDim2.fromOffset(0, DESC_Y + (yOffset or 0)), UDim2.new(1, -(rightPad or 4), 0, descH), DESC_SIZE, color or C.muted, FONT.regular)
         label.Name = "Description"
         label.TextWrapped = true
         label.TextYAlignment = Enum.TextYAlignment.Top
@@ -375,15 +404,23 @@ local function createWindow(opts)
         if flag then AstraX.Flags[flag] = state end
         local desc, descH = descriptionInfo(o.Description)
         local warn = o.Warning == true or o.Danger == true
-        local row = nextRow(sub, desc and (26 + descH) or 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, warn and C.danger or C.text, FONT.medium)
-        addDescription(row, desc, descH, 42, warn and C.danger or C.muted)
+        local rowH = 28
+        if desc then rowH = (IS_MOBILE and 30 or 26) + descH end
+        if IS_MOBILE and rowH < 40 then rowH = 40 end
+        local row = nextRow(sub, rowH)
+        local swW, swH = IS_MOBILE and 44 or 30, IS_MOBILE and 24 or 16
+        local rightPad = swW + 14
+        text(row, name, UDim2.new(), UDim2.new(1, -rightPad, 0, 18), 13, warn and C.danger or C.text, FONT.medium)
+        addDescription(row, desc, descH, rightPad, warn and C.danger or C.muted)
         local function onColor() return warn and C.danger or C.blue end
         local function offColor() return warn and Color3.new(0.34, 0.13, 0.15) or C.track end
-        local sw = box("Switch", row, UDim2.new(1, -31, 0, 6), UDim2.fromOffset(30, 16), state and onColor() or offColor())
-        round(sw, 8)
-        local knob = box("Knob", sw, UDim2.fromOffset(state and 16 or 3, 3), UDim2.fromOffset(10, 10), accentContrast(state and onColor() or offColor()))
-        round(knob, 5)
+        local swPos = IS_MOBILE and UDim2.new(1, -(swW + 1), 0.5, -swH / 2) or UDim2.new(1, -31, 0, 6)
+        local sw = box("Switch", row, swPos, UDim2.fromOffset(swW, swH), state and onColor() or offColor())
+        round(sw, swH / 2)
+        local knobSize = swH - 6
+        local knobOn = IS_MOBILE and (swW - knobSize - 3) or 16
+        local knob = box("Knob", sw, UDim2.fromOffset(state and knobOn or 3, 3), UDim2.fromOffset(knobSize, knobSize), accentContrast(state and onColor() or offColor()))
+        round(knob, knobSize / 2)
 
         local control = {}
         local function paintToggle()
@@ -402,7 +439,7 @@ local function createWindow(opts)
             if flag then AstraX.Flags[flag] = state end
             anim(sw, { BackgroundColor3 = state and onColor() or offColor() })
             knob.BackgroundColor3 = accentContrast(state and onColor() or offColor())
-            anim(knob, { Position = UDim2.fromOffset(state and 16 or 3, 3) })
+            anim(knob, { Position = UDim2.fromOffset(state and knobOn or 3, 3) })
             if not silent then fire() end
             return self
         end
@@ -457,25 +494,29 @@ local function createWindow(opts)
         if flag then AstraX.Flags[flag] = value end
 
         local desc, descH = descriptionInfo(o.Description)
-        local trackY = desc and (30 + descH) or 23
-        local row = nextRow(sub, trackY + 19)
-        text(row, name, UDim2.new(), UDim2.new(1, -42, 0, 18), 13, C.text, FONT.medium)
+        local readW = IS_MOBILE and 52 or 40
+        local trackY = desc and ((IS_MOBILE and 36 or 30) + descH) or (IS_MOBILE and 34 or 23)
+        local row = nextRow(sub, trackY + (IS_MOBILE and 30 or 19))
+        text(row, name, UDim2.new(), UDim2.new(1, -(readW + 2), 0, 18), 13, C.text, FONT.medium)
         addDescription(row, desc, descH, 4)
-        local read = text(row, formatValue(value), UDim2.new(1, -40, 0, 0), UDim2.fromOffset(40, 18), 11, C.muted, FONT.medium)
+        local read = text(row, formatValue(value), UDim2.new(1, -readW, 0, 0), UDim2.fromOffset(readW, 18), IS_MOBILE and 13 or 11, C.muted, FONT.medium)
         read.TextXAlignment = Enum.TextXAlignment.Right
 
-        local area = hit(row, UDim2.fromOffset(0, trackY - 5), UDim2.new(1, 0, 0, 22))
-        local track = box("Track", area, UDim2.new(0, 0, 0.5, -2), UDim2.new(1, 0, 0, 3), C.track)
-        round(track, 2)
+        local trackH = IS_MOBILE and 5 or 3
+        local area = hit(row, UDim2.fromOffset(0, trackY - (IS_MOBILE and 11 or 5)), UDim2.new(1, 0, 0, IS_MOBILE and 34 or 22))
+        local track = box("Track", area, UDim2.new(0, 0, 0.5, -trackH / 2), UDim2.new(1, 0, 0, trackH), C.track)
+        round(track, trackH / 2)
         local fill = box("Fill", track, UDim2.new(), UDim2.fromScale(0, 1), C.slider)
-        round(fill, 2)
-        local thumb = box("Thumb", track, UDim2.new(0, -5, 0.5, -5), UDim2.fromOffset(10, 10), C.text)
-        round(thumb, 5)
+        round(fill, trackH / 2)
+        local thumbSize = IS_MOBILE and 18 or 10
+        local thumb = box("Thumb", track, UDim2.new(0, 0, 0.5, 0), UDim2.fromOffset(thumbSize, thumbSize), C.text)
+        thumb.AnchorPoint = Vector2.new(0.5, 0.5)
+        round(thumb, thumbSize / 2)
 
         local function render()
             local ratio = (value - min) / (max - min)
             fill.Size = UDim2.fromScale(ratio, 1)
-            thumb.Position = UDim2.new(ratio, -5, 0.5, -5)
+            thumb.Position = UDim2.new(ratio, 0, 0.5, 0)
             read.Text = formatValue(value)
         end
         render()
@@ -507,7 +548,7 @@ local function createWindow(opts)
         area.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 activeSlider = { input = input, setFromX = setFromX }
-                setFromX(input.UserInputType == Enum.UserInputType.Touch and input.Position.X or UserInputService:GetMouseLocation().X)
+                setFromX(pointerPosition(input).X)
             end
         end)
         return control
@@ -537,16 +578,23 @@ local function createWindow(opts)
         end
 
         local desc, descH = descriptionInfo(o.Description)
-        local row = nextRow(sub, desc and (descH + 34) or 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -118, 0, 18), 13, C.text, FONT.medium)
-        addDescription(row, desc, descH, 118)
-        local trigger = hit(row, desc and UDim2.new(1, -112, 0, descH + 8) or UDim2.new(1, -112, 0, 1), UDim2.fromOffset(112, 25))
+        local dropW, dropH = IS_MOBILE and 132 or 112, IS_MOBILE and 36 or 25
+        local dropPad = dropW + 6
+        local rowH = desc and (descH + 34) or 28
+        if IS_MOBILE then rowH = desc and (descH + 46) or 42 end
+        local row = nextRow(sub, rowH)
+        text(row, name, UDim2.new(), UDim2.new(1, -dropPad, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, dropPad)
+        local trigPos = UDim2.new(1, -dropPad, 0, desc and (descH + (IS_MOBILE and 6 or 8)) or (IS_MOBILE and 3 or 1))
+        local trigger = hit(row, trigPos, UDim2.fromOffset(dropW, dropH))
         trigger.BackgroundTransparency = 0
         trigger.BackgroundColor3 = C.track
         trigger.BorderSizePixel = 0
         round(trigger, 5)
-        local caption = text(trigger, current, UDim2.fromOffset(8, 0), UDim2.new(1, -25, 1, 0), 12, C.text, FONT.medium)
-        text(trigger, "▾", UDim2.new(1, -18, 0, 0), UDim2.fromOffset(14, 25), 13, C.muted, FONT.medium)
+        local chevW = IS_MOBILE and 22 or 14
+        local caption = text(trigger, current, UDim2.fromOffset(IS_MOBILE and 10 or 8, 0), UDim2.new(1, -(chevW + 7), 1, 0), IS_MOBILE and 13 or 12, C.text, FONT.medium)
+        local chevron = text(trigger, "▾", UDim2.new(1, -(chevW + 2), 0, 0), UDim2.fromOffset(chevW, dropH), IS_MOBILE and 15 or 13, C.muted, FONT.medium)
+        chevron.TextXAlignment = Enum.TextXAlignment.Center
 
         local control = {}
         function control:Set(option, silent)
@@ -584,24 +632,31 @@ local function createWindow(opts)
             end)
             local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
             local overlayW, overlayH = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
+            local itemRow, itemH = IS_MOBILE and 42 or 28, IS_MOBILE and 38 or 26
+            local itemText = IS_MOBILE and 14 or 12
             local triggerW = trigger.AbsoluteSize.X
-            if triggerW < 60 then triggerW = 112 end
-            local popupW = math.clamp(math.floor(triggerW), 112, math.max(112, math.floor(overlayW) - 8))
-            local fullHeight = #options * 28 + 8
+            if triggerW < 60 then triggerW = dropW end
+            local minPopupW = IS_MOBILE and 132 or 112
+            local popupW = math.clamp(math.floor(triggerW), minPopupW, math.max(minPopupW, math.floor(overlayW) - 8))
+            local fullHeight = #options * itemRow + 8
             local height = fullHeight
             local scrollable = false
             if overlayH > 60 then
-                local maxHeight = math.min(196, math.max(84, overlayH - 16))
+                local maxHeight = math.min(IS_MOBILE and 300 or 196, math.max(84, overlayH - 16))
                 if fullHeight > maxHeight then
                     height = maxHeight
                     scrollable = true
                 end
             end
+            -- Keep the option list inside the viewport on short screens (landscape phones).
+            if overlayH > 20 and height > overlayH - 8 then height = overlayH - 8 end
             local x = math.clamp(anchor.X, 0, math.max(0, overlayW - popupW))
             local top = anchor.Y + trigger.AbsoluteSize.Y + 4
             if top + height > overlayH then
-                top = math.max(0, anchor.Y - height - 4)
+                local above = anchor.Y - height - 4
+                top = above >= 0 and above or math.max(0, overlayH - height)
             end
+            top = math.max(0, top)
             local popup = box("Options", overlay, UDim2.fromOffset(x, top), UDim2.fromOffset(popupW, height), C.header)
             popup.ZIndex = 82
             round(popup, 6)
@@ -616,7 +671,7 @@ local function createWindow(opts)
                 list.BorderSizePixel = 0
                 list.Position = UDim2.fromOffset(0, 4)
                 list.Size = UDim2.new(1, 0, 1, -8)
-                list.CanvasSize = UDim2.new(0, 0, 0, #options * 28)
+                list.CanvasSize = UDim2.new(0, 0, 0, #options * itemRow)
                 list.ScrollBarThickness = 3
                 list.ScrollBarImageColor3 = C.blue
                 list.ZIndex = 83
@@ -628,15 +683,15 @@ local function createWindow(opts)
                 item.Name = option
                 item.Text = "  " .. option
                 item.Font = FONT.medium
-                item.TextSize = 12
+                item.TextSize = itemText
                 item.TextColor3 = option == current and C.text or C.muted
                 item.BackgroundColor3 = option == current and C.selected or C.header
                 item.BorderSizePixel = 0
                 item.AutoButtonColor = false
                 item.TextXAlignment = Enum.TextXAlignment.Left
                 item.TextTruncate = Enum.TextTruncate.AtEnd
-                item.Position = UDim2.fromOffset(4, (scrollable and 0 or 4) + (index - 1) * 28)
-                item.Size = UDim2.new(1, -8, 0, 26)
+                item.Position = UDim2.fromOffset(4, (scrollable and 0 or 4) + (index - 1) * itemRow)
+                item.Size = UDim2.new(1, -8, 0, itemH)
                 item.ZIndex = 83
                 item.Parent = listParent
                 round(item, 4)
@@ -662,13 +717,27 @@ local function createWindow(opts)
         local o = type(opts2) == "table" and opts2 or { Name = tostring(opts2) }
         local name = tostring(o.Name or "Button")
         local desc, descH = descriptionInfo(o.Description)
-        local row = nextRow(sub, desc and (descH + 32) or 28)
-        text(row, name, UDim2.new(), UDim2.new(1, -76, 0, 18), 13, C.text, FONT.medium)
-        addDescription(row, desc, descH, 76)
-        local button = hit(row, UDim2.new(1, -64, 0, desc and descH + 7 or 1), UDim2.fromOffset(64, 25))
+        local btnW, btnH = IS_MOBILE and 92 or 64, IS_MOBILE and 36 or 25
+        local btnPad = btnW + 12
+        local aligned = desc ~= nil
+        local titleY, btnY, rowH
+        if aligned then
+            -- Key-cap button sits on the title line, not down beside the blurb.
+            titleY = IS_MOBILE and 9 or 3
+            btnY = 0
+            rowH = (IS_MOBILE and 28 or 22) + descH + 8
+        else
+            titleY = 0
+            btnY = IS_MOBILE and 3 or 1
+            rowH = IS_MOBILE and 42 or 28
+        end
+        local row = nextRow(sub, rowH)
+        text(row, name, UDim2.fromOffset(0, titleY), UDim2.new(1, -btnPad, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, btnPad, nil, aligned and (IS_MOBILE and 6 or 3) or 0)
+        local button = hit(row, UDim2.new(1, -(btnW + 6), 0, btnY), UDim2.fromOffset(btnW, btnH))
         button.Text = tostring(o.Text or "Run")
         button.Font = FONT.medium
-        button.TextSize = 12
+        button.TextSize = IS_MOBILE and 13 or 12
         button.TextColor3 = C.text
         button.BackgroundTransparency = 0
         button.BackgroundColor3 = C.track
@@ -692,20 +761,22 @@ local function createWindow(opts)
         local o = type(opts2) == "table" and opts2 or {}
         local name = tostring(o.Name or o.Title or "Row")
         local actions = type(o.Actions) == "table" and o.Actions or {}
-        local row = nextRow(sub, 30)
-        local nameLabel = text(row, name, UDim2.fromOffset(6, 0), UDim2.new(1, -146, 0, 18), 13, C.text, FONT.medium)
+        local row = nextRow(sub, IS_MOBILE and 42 or 30)
+        local count = math.max(1, math.min(#actions, 2))
+        local btnW = count == 2 and (IS_MOBILE and 68 or 64) or (IS_MOBILE and 92 or 88)
+        local btnH = IS_MOBILE and 36 or 25
+        local namePad = (btnW + 6) * count + 12
+        local nameLabel = text(row, name, IS_MOBILE and UDim2.fromOffset(6, 11) or UDim2.fromOffset(6, 0), UDim2.new(1, -namePad, 0, 18), 13, C.text, FONT.medium)
         nameLabel.Name = "RowLabel"
         nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
         local buttons = {}
-        local count = math.max(1, math.min(#actions, 2))
-        local btnW = count == 2 and 64 or 88
         for index = 1, count do
             local action = type(actions[index]) == "table" and actions[index] or { Text = tostring(actions[index] or "Run") }
-            local btn = hit(row, UDim2.new(1, -(btnW + 6) * (count - index + 1) - 2, 0, 1), UDim2.fromOffset(btnW, 25))
+            local btn = hit(row, UDim2.new(1, -(btnW + 6) * (count - index + 1) - 2, 0, IS_MOBILE and 3 or 1), UDim2.fromOffset(btnW, btnH))
             btn.Name = "Action" .. tostring(index)
             btn.Text = tostring(action.Text or action.Title or "Run")
             btn.Font = FONT.medium
-            btn.TextSize = 12
+            btn.TextSize = IS_MOBILE and 13 or 12
             btn.TextColor3 = C.text
             btn.BackgroundColor3 = C.track
             btn.BackgroundTransparency = 0
@@ -741,10 +812,15 @@ local function createWindow(opts)
         if flag and AstraX.Flags[flag] ~= nil then value = tostring(AstraX.Flags[flag]) end
         if flag then AstraX.Flags[flag] = value end
         local desc, descH = descriptionInfo(o.Description)
-        local row = nextRow(sub, desc and (descH + 52) or 30)
-        text(row, name, UDim2.new(), UDim2.new(1, -158, 0, 18), 13, C.text, FONT.medium)
-        addDescription(row, desc, descH, 158)
-        local holder = box("InputBg", row, UDim2.new(1, -148, 0, desc and (descH + 24) or 3), UDim2.fromOffset(148, 24), C.track)
+        local inpW, inpH = IS_MOBILE and 160 or 148, IS_MOBILE and 36 or 24
+        local inpPad = inpW + 10
+        local rowH = desc and (descH + 52) or 30
+        if IS_MOBILE then rowH = desc and (descH + 22 + inpH + 8) or 44 end
+        local row = nextRow(sub, rowH)
+        text(row, name, UDim2.new(), UDim2.new(1, -inpPad, 0, 18), 13, C.text, FONT.medium)
+        addDescription(row, desc, descH, IS_MOBILE and 4 or 158)
+        local holderY = desc and (descH + (IS_MOBILE and 26 or 24)) or (IS_MOBILE and 4 or 3)
+        local holder = box("InputBg", row, UDim2.new(1, -inpW, 0, holderY), UDim2.fromOffset(inpW, inpH), C.track)
         round(holder, 5)
         local tb = Instance.new("TextBox")
         tb.Name = "Input"
@@ -753,7 +829,7 @@ local function createWindow(opts)
         tb.PlaceholderColor3 = C.muted
         tb.ClearTextOnFocus = false
         tb.Font = FONT.medium
-        tb.TextSize = 12
+        tb.TextSize = IS_MOBILE and 14 or 12
         tb.TextColor3 = C.text
         tb.TextXAlignment = Enum.TextXAlignment.Left
         tb.BackgroundTransparency = 1
@@ -815,9 +891,11 @@ local function createWindow(opts)
         if isColor3(o.Default) then value = o.Default end
         if flag and isColor3(AstraX.Flags[flag]) then value = AstraX.Flags[flag] end
 
-        local row = nextRow(sub, 30)
-        text(row, name, UDim2.new(), UDim2.new(1, -88, 0, 18), 13, C.text, FONT.medium)
-        local trigger = hit(row, UDim2.new(1, -76, 0, 3), UDim2.fromOffset(76, 24))
+        local trigW, trigH = IS_MOBILE and 100 or 76, IS_MOBILE and 36 or 24
+        local trigPad = trigW + 12
+        local row = nextRow(sub, IS_MOBILE and 46 or 30)
+        text(row, name, IS_MOBILE and UDim2.fromOffset(0, 14) or UDim2.new(), UDim2.new(1, -trigPad, 0, 18), 13, C.text, FONT.medium)
+        local trigger = hit(row, UDim2.new(1, -(trigW + 6), 0, IS_MOBILE and 5 or 3), UDim2.fromOffset(trigW, trigH))
         trigger.Name = "ColorTrigger"
         trigger.BackgroundColor3 = C.track
         trigger.BackgroundTransparency = 0
@@ -825,7 +903,7 @@ local function createWindow(opts)
         round(trigger, 5)
         local preview = box("Preview", trigger, UDim2.fromOffset(3, 3), UDim2.new(1, -6, 1, -6), C.panel)
         round(preview, 3)
-        local hexLabel = text(trigger, "#------", UDim2.new(), UDim2.fromScale(1, 1), 10, C.text, FONT.medium)
+        local hexLabel = text(trigger, "#------", UDim2.new(), UDim2.fromScale(1, 1), IS_MOBILE and 12 or 10, C.text, FONT.medium)
         hexLabel.TextXAlignment = Enum.TextXAlignment.Center
 
         local function renderTrigger()
@@ -861,10 +939,40 @@ local function createWindow(opts)
             overlay.ZIndex = 80
             local anchor = trigger.AbsolutePosition - overlay.AbsolutePosition
             local ow, oh = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
-            local popupW, popupH = 220, 232
+            -- Desktop keeps the compact 220x232 panel; touch gets a wider
+            -- panel, taller SV area, thick Hue strip and full-width Apply.
+            local pad, gap = 12, 8
+            local popupW = math.min(IS_MOBILE and 300 or 220, math.max(160, ow - 16))
+            local innerW = math.max(60, popupW - pad * 2)
+            local hueH = IS_MOBILE and 26 or 14
+            local infoH = IS_MOBILE and 22 or 20
+            local applyH = IS_MOBILE and 40 or 26
+            local svDesired = IS_MOBILE and math.clamp(math.floor(innerW * 0.58), 96, 160) or 120
+            local reserved = pad * 2 + gap * 3 + hueH + infoH + applyH
+            local svH = svDesired
+            if IS_MOBILE then
+                svH = math.max(56, math.min(svDesired, math.floor(oh - reserved - 24)))
+            end
+            local svW = IS_MOBILE and innerW or 196
+            local svY = pad
+            local hueY = svY + svH + gap
+            local infoY = hueY + hueH + gap
+            local applyY = IS_MOBILE and (infoY + infoH + gap) or 194
+            local applyX = IS_MOBILE and pad or 140
+            local applyW = IS_MOBILE and svW or 68
+            local popupH = IS_MOBILE and (applyY + applyH + pad) or 232
             local x = math.clamp(anchor.X + trigger.AbsoluteSize.X - popupW, 0, math.max(0, ow - popupW))
-            local top = anchor.Y + trigger.AbsoluteSize.Y + 4
-            if top + popupH > oh then top = math.max(0, anchor.Y - popupH - 4) end
+            local below = anchor.Y + trigger.AbsoluteSize.Y + 4
+            local above = anchor.Y - popupH - 4
+            local top
+            if below + popupH <= oh then
+                top = below
+            elseif above >= 0 then
+                top = above
+            else
+                top = math.clamp(below, 0, math.max(0, oh - popupH))
+            end
+            top = math.clamp(top, 0, math.max(0, oh - popupH))
             local popup = box("ColorPicker", overlay, UDim2.fromOffset(x, top), UDim2.fromOffset(popupW, popupH), C.header)
             popup.ZIndex = 82
             popup.Active = true
@@ -879,12 +987,7 @@ local function createWindow(opts)
             local dismissConn
             dismissConn = UserInputService.InputBegan:Connect(function(input)
                 if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
-                local pos
-                if input.UserInputType == Enum.UserInputType.Touch then
-                    pos = Vector2.new(input.Position.X, input.Position.Y)
-                else
-                    pos = UserInputService:GetMouseLocation()
-                end
+                local pos = pointerPosition(input)
                 local base = overlay.AbsolutePosition
                 local px, py = base.X + x, base.Y + top
                 if pos.X >= px and pos.X <= px + popupW and pos.Y >= py and pos.Y <= py + popupH then return end
@@ -906,7 +1009,7 @@ local function createWindow(opts)
                 h, s, v = hh, ss, vv
             end
 
-            local sv = box("SV", popup, UDim2.fromOffset(12, 12), UDim2.fromOffset(196, 120), Color3.fromRGB(255, 255, 255))
+            local sv = box("SV", popup, UDim2.fromOffset(pad, svY), UDim2.fromOffset(svW, svH), Color3.fromRGB(255, 255, 255))
             sv.ZIndex = 83
             sv.Active = true
             round(sv, 4)
@@ -927,15 +1030,17 @@ local function createWindow(opts)
                 NumberSequenceKeypoint.new(1, 0),
             })
             valGrad.Parent = val
-            local svMarker = box("SVMarker", sv, UDim2.new(), UDim2.fromOffset(10, 10), Color3.fromRGB(255, 255, 255))
+            local svMarkerSize = IS_MOBILE and 18 or 10
+            local svMarkerHalf = svMarkerSize / 2
+            local svMarker = box("SVMarker", sv, UDim2.new(), UDim2.fromOffset(svMarkerSize, svMarkerSize), Color3.fromRGB(255, 255, 255))
             svMarker.ZIndex = 86
-            round(svMarker, 5)
+            round(svMarker, svMarkerHalf)
             local markerEdge = Instance.new("UIStroke")
             markerEdge.Color = C.base
             markerEdge.Thickness = 1.5
             markerEdge.Parent = svMarker
 
-            local hue = box("Hue", popup, UDim2.fromOffset(12, 140), UDim2.fromOffset(196, 14), Color3.fromRGB(255, 255, 255))
+            local hue = box("Hue", popup, UDim2.fromOffset(pad, hueY), UDim2.fromOffset(svW, hueH), Color3.fromRGB(255, 255, 255))
             hue.ZIndex = 83
             hue.Active = true
             round(hue, 4)
@@ -951,21 +1056,24 @@ local function createWindow(opts)
                 ColorSequenceKeypoint.new(1, Color3.fromHSV(0, 1, 1)),
             })
             hueGrad.Parent = hue
-            local hueMarker = box("HueMarker", hue, UDim2.new(), UDim2.fromOffset(5, 20), C.text)
+            local hueMarkerW = IS_MOBILE and 8 or 5
+            local hueMarkerH = IS_MOBILE and (hueH + 8) or 20
+            local hueMarkerHalfW, hueMarkerHalfH = hueMarkerW / 2, hueMarkerH / 2
+            local hueMarker = box("HueMarker", hue, UDim2.new(), UDim2.fromOffset(hueMarkerW, hueMarkerH), C.text)
             hueMarker.ZIndex = 86
-            round(hueMarker, 2)
+            round(hueMarker, IS_MOBILE and 4 or 2)
 
-            local hexText = text(popup, "#------", UDim2.fromOffset(12, 162), UDim2.fromOffset(120, 20), 12, C.text, FONT.medium)
+            local hexText = text(popup, "#------", UDim2.fromOffset(pad, infoY), UDim2.fromOffset(120, infoH), IS_MOBILE and 13 or 12, C.text, FONT.medium)
             hexText.Name = "Hex"
             hexText.ZIndex = 83
-            local hintText = text(popup, "HSV", UDim2.fromOffset(140, 162), UDim2.fromOffset(68, 20), 10, C.muted, FONT.medium)
+            local hintText = text(popup, "HSV", IS_MOBILE and UDim2.new(1, -(pad + 68), 0, infoY) or UDim2.fromOffset(140, 162), UDim2.fromOffset(68, infoH), IS_MOBILE and 11 or 10, C.muted, FONT.medium)
             hintText.TextXAlignment = Enum.TextXAlignment.Right
             hintText.ZIndex = 83
-            local applyBtn = hit(popup, UDim2.fromOffset(140, 194), UDim2.fromOffset(68, 26))
+            local applyBtn = hit(popup, UDim2.fromOffset(applyX, applyY), UDim2.fromOffset(applyW, applyH))
             applyBtn.Name = "Apply"
             applyBtn.Text = "Apply"
             applyBtn.Font = FONT.medium
-            applyBtn.TextSize = 12
+            applyBtn.TextSize = IS_MOBILE and 14 or 12
             applyBtn.TextColor3 = accentContrast(C.blue)
             applyBtn.BackgroundColor3 = C.blue
             applyBtn.BackgroundTransparency = 0
@@ -989,8 +1097,10 @@ local function createWindow(opts)
                     ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
                     ColorSequenceKeypoint.new(1, Color3.fromHSV(h, 1, 1)),
                 })
-                svMarker.Position = UDim2.new(s, -5, 1 - v, -5)
-                hueMarker.Position = UDim2.new(h, -2, 0.5, -10)
+                -- Marker boxes are centered via offsets so the ring sits on
+                -- the pointer at any marker size (10 desktop / 18 touch).
+                svMarker.Position = UDim2.new(s, -svMarkerHalf, 1 - v, -svMarkerHalf)
+                hueMarker.Position = UDim2.new(h, -hueMarkerHalfW, 0.5, -hueMarkerHalfH)
                 hexText.Text = colorToHex(draft)
             end
             renderPicker()
@@ -1010,10 +1120,7 @@ local function createWindow(opts)
                 emit()
             end
             local function pointer(input)
-                if input.UserInputType == Enum.UserInputType.Touch then
-                    return Vector2.new(input.Position.X, input.Position.Y)
-                end
-                return UserInputService:GetMouseLocation()
+                return pointerPosition(input)
             end
             sv.InputBegan:Connect(function(input)
                 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -1086,7 +1193,7 @@ local function createWindow(opts)
         local function hoverColor()
             return accentHover(C.blue, 0.14)
         end
-        local btnH, labelH, topPad, bottomPad = IS_MOBILE and 28 or 18, 16, 6, 6
+        local btnH, labelH, topPad, bottomPad = IS_MOBILE and 36 or 18, IS_MOBILE and 18 or 16, 6, 6
         local btnY = cellHeight - bottomPad - btnH
         local labelY = btnY - labelH
         local thumbH = math.max(24, labelY - topPad - 2)
@@ -1109,7 +1216,7 @@ local function createWindow(opts)
             image.Size = UDim2.new(1, -6, 1, -6)
             image.Parent = thumb
 
-            local label = text(cell, tostring(data.Name or data.DisplayName or data.ID or index), UDim2.fromOffset(8, labelY), UDim2.new(1, -16, 0, labelH), 11, C.muted, FONT.medium)
+            local label = text(cell, tostring(data.Name or data.DisplayName or data.ID or index), UDim2.fromOffset(8, labelY), UDim2.new(1, -16, 0, labelH), IS_MOBILE and 12 or 11, C.muted, FONT.medium)
             label.Name = "Label"
             label.TextYAlignment = Enum.TextYAlignment.Center
             label.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1118,7 +1225,7 @@ local function createWindow(opts)
             button.Name = "Action"
             button.Text = tostring(data.ButtonText or o.ButtonText or "Spawn")
             button.Font = FONT.medium
-            button.TextSize = IS_MOBILE and 12 or 11
+            button.TextSize = IS_MOBILE and 13 or 11
             button.TextColor3 = accentContrast(C.blue)
             button.BackgroundColor3 = C.blue
             button.BorderSizePixel = 0
@@ -1419,13 +1526,14 @@ local function createWindow(opts)
         tab.frame.BackgroundTransparency = 1
         tab.frame.Visible = false
         local hasSubTabs = type(o.SubTabs) == "table" and #o.SubTabs > 0
+        local subBarH, subBtnH, subFont = IS_MOBILE and 46 or 36, IS_MOBILE and 42 or 34, IS_MOBILE and 14 or 13
         if hasSubTabs then
-            local bar = box("SubTabs", tab.frame, UDim2.fromOffset(10, 4), UDim2.new(1, -20, 0, 36), C.base)
+            local bar = box("SubTabs", tab.frame, UDim2.fromOffset(IS_MOBILE and 8 or 10, IS_MOBILE and 2 or 4), UDim2.new(1, IS_MOBILE and -16 or -20, 0, subBarH), C.base)
             bar.BackgroundTransparency = 1
-            box("Divider", bar, UDim2.fromOffset(0, 35), UDim2.new(1, 0, 0, 1), C.line)
+            box("Divider", bar, UDim2.fromOffset(0, subBarH - 1), UDim2.new(1, 0, 0, 1), C.line)
             tab.subBar = bar
         end
-        local topInset = hasSubTabs and 44 or 10
+        local topInset = hasSubTabs and (subBarH + 8) or 10
         local count = hasSubTabs and #o.SubTabs or 1
         for index = 1, count do
             local entry = createSubPage(tab.frame, topInset)
@@ -1435,21 +1543,21 @@ local function createWindow(opts)
         if hasSubTabs then
             local x = 0
             for _, entry in ipairs(tab.subs) do
-                local width = math.max(60, math.ceil(TextService:GetTextSize(entry.name, 13, FONT.medium, Vector2.new(1000, 100)).X) + 24)
+                local width = math.max(IS_MOBILE and 84 or 60, math.ceil(TextService:GetTextSize(entry.name, subFont, FONT.medium, Vector2.new(1000, 100)).X) + (IS_MOBILE and 32 or 24))
                 local button = Instance.new("TextButton")
                 button.Name = entry.name
                 button.Text = entry.name
                 button.Font = FONT.medium
-                button.TextSize = 13
+                button.TextSize = subFont
                 button.TextColor3 = C.muted
                 button.BackgroundTransparency = 1
                 button.AutoButtonColor = false
                 button.Position = UDim2.fromOffset(x, 0)
-                button.Size = UDim2.fromOffset(width, 34)
+                button.Size = UDim2.fromOffset(width, subBtnH)
                 button.Parent = tab.subBar
-                local activeBar = box("Active", button, UDim2.new(0, 4, 1, -2), UDim2.new(1, -8, 0, 2), C.blue)
+                local activeBar = box("Active", button, UDim2.new(0, 5, 1, -2), UDim2.new(1, -10, 0, 2), C.blue)
                 activeBar.Visible = false
-                x = x + width + 5
+                x = x + width + (IS_MOBILE and 8 or 5)
                 entry.button = button
                 entry.activeBar = activeBar
                 button.Activated:Connect(function()
@@ -1499,11 +1607,12 @@ local function createWindow(opts)
         local count = #tabs
         for index, tab in ipairs(tabs) do
             local button = tab.navButton
-            button.Position = UDim2.new((index - 1) / count, 2, 0, 2)
-            button.Size = UDim2.new(1 / count, -4, 0, 30)
+            button.Position = UDim2.new((index - 1) / count, 2, 0, 3)
+            button.Size = UDim2.new(1 / count, -4, 0, 40)
             button.Text = tab.name
-            button.TextSize = 11
+            button.TextSize = 12
             button.TextXAlignment = Enum.TextXAlignment.Center
+            button.TextTruncate = Enum.TextTruncate.AtEnd
         end
     end
 
@@ -1554,13 +1663,13 @@ local function createWindow(opts)
     close.Name = "Close"
     close.Text = "×"
     close.Font = FONT.medium
-    close.TextSize = 21
     close.TextColor3 = C.danger
     close.BackgroundTransparency = 1
     close.BorderSizePixel = 0
     close.AutoButtonColor = false
-    close.Position = UDim2.new(1, IS_MOBILE and -42 or -34, 0, IS_MOBILE and 3 or 7)
-    close.Size = IS_MOBILE and UDim2.fromOffset(36, 36) or UDim2.fromOffset(26, 26)
+    close.Position = UDim2.new(1, IS_MOBILE and -44 or -34, 0, IS_MOBILE and 1 or 7)
+    close.Size = IS_MOBILE and UDim2.fromOffset(40, 40) or UDim2.fromOffset(26, 26)
+    close.TextSize = IS_MOBILE and 24 or 21
     close.ZIndex = 30
     round(close, 5)
     close.Parent = win
@@ -1571,10 +1680,10 @@ local function createWindow(opts)
     local mobileButton
     if IS_MOBILE then
         side.Position = UDim2.fromOffset(0, 43)
-        side.Size = UDim2.new(1, 0, 0, 34)
+        side.Size = UDim2.new(1, 0, 0, 46)
         if navDivider then navDivider.Visible = false end
-        body.Position = UDim2.fromOffset(0, 78)
-        body.Size = UDim2.new(1, 0, 1, -78)
+        body.Position = UDim2.fromOffset(0, 89)
+        body.Size = UDim2.new(1, 0, 1, -89)
         local function fit()
             local camera = workspace.CurrentCamera
             if not camera then return end
@@ -1592,7 +1701,7 @@ local function createWindow(opts)
         win.Visible = false
         mobileButton = Instance.new("ImageButton")
         mobileButton.Name = "MobileToggle"
-        mobileButton.Size = UDim2.fromOffset(42, 42)
+        mobileButton.Size = UDim2.fromOffset(48, 48)
         mobileButton.Position = UDim2.fromOffset(8, 4)
         mobileButton.BackgroundColor3 = C.panel
         mobileButton.BorderSizePixel = 0
@@ -1662,8 +1771,9 @@ local function createWindow(opts)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             drag = {
                 input = input,
-                start = input.UserInputType == Enum.UserInputType.Touch and Vector2.new(input.Position.X, input.Position.Y) or UserInputService:GetMouseLocation(),
+                start = pointerPosition(input),
                 pos = win.Position,
+                abs = win.AbsolutePosition,
             }
         end
     end)
@@ -1765,10 +1875,10 @@ local function createWindow(opts)
             if isBottomRight then
                 handle.Text = "↗"
                 handle.Font = FONT.regular
-                handle.TextSize = 15
+                handle.TextSize = IS_MOBILE and 18 or 15
                 handle.TextColor3 = C.muted
-                handle.Size = IS_MOBILE and UDim2.fromOffset(34, 34) or UDim2.fromOffset(22, 22)
-                handle.Position = IS_MOBILE and UDim2.new(1, -34, 1, -34) or UDim2.new(1, -22, 1, -22)
+                handle.Size = IS_MOBILE and UDim2.fromOffset(44, 44) or UDim2.fromOffset(22, 22)
+                handle.Position = IS_MOBILE and UDim2.new(1, -44, 1, -44) or UDim2.new(1, -22, 1, -22)
             else
                 handle.Text = ""
                 handle.Position = UDim2.new(corner[1], corner[1] == 1 and -15 or 0, corner[2], corner[2] == 1 and -15 or 0)
@@ -1778,7 +1888,7 @@ local function createWindow(opts)
             handle.InputBegan:Connect(function(input)
                 if sizing or transitioning then return end
                 if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
-                local point = input.UserInputType == Enum.UserInputType.Touch and Vector2.new(input.Position.X, input.Position.Y) or UserInputService:GetMouseLocation()
+                local point = pointerPosition(input)
                 win:SetAttribute("Resizing", true)
                 sizing = {
                     input = input,
@@ -1801,38 +1911,51 @@ local function createWindow(opts)
     bag:add(UserInputService.InputChanged:Connect(function(input)
         if activeSlider then
             if activeSlider.input.UserInputType == Enum.UserInputType.Touch then
-                if input == activeSlider.input then activeSlider.setFromX(input.Position.X) end
+                if input == activeSlider.input then activeSlider.setFromX(pointerPosition(input).X) end
             elseif input.UserInputType == Enum.UserInputType.MouseMovement then
-                activeSlider.setFromX(UserInputService:GetMouseLocation().X)
+                activeSlider.setFromX(pointerPosition(input).X)
             end
         end
         if activeColor then
             if activeColor.input.UserInputType == Enum.UserInputType.Touch then
                 if input == activeColor.input then
-                    activeColor.update(Vector2.new(input.Position.X, input.Position.Y))
+                    activeColor.update(pointerPosition(input))
                 end
             elseif input.UserInputType == Enum.UserInputType.MouseMovement then
-                activeColor.update(UserInputService:GetMouseLocation())
+                activeColor.update(pointerPosition(input))
             end
         end
         if drag then
             local point
             if drag.input.UserInputType == Enum.UserInputType.Touch then
-                if input == drag.input then point = Vector2.new(input.Position.X, input.Position.Y) end
+                if input == drag.input then point = pointerPosition(input) end
             elseif input.UserInputType == Enum.UserInputType.MouseMovement then
-                point = UserInputService:GetMouseLocation()
+                point = pointerPosition(input)
             end
             if point then
                 local delta = point - drag.start
-                win.Position = UDim2.new(drag.pos.X.Scale, drag.pos.X.Offset + delta.X, drag.pos.Y.Scale, drag.pos.Y.Offset + delta.Y)
+                local offX, offY = drag.pos.X.Offset + delta.X, drag.pos.Y.Offset + delta.Y
+                if IS_MOBILE and drag.abs then
+                    -- Keep the header and a sliver of the window on-screen so a
+                    -- finger drag can never strand it off the viewport edge.
+                    local view = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+                    local keep = 56
+                    local wantX = drag.abs.X + delta.X
+                    local wantY = drag.abs.Y + delta.Y
+                    local minX = -(win.AbsoluteSize.X - keep)
+                    local maxY = math.max(0, view.Y - keep - 24)
+                    offX = drag.pos.X.Offset + (math.clamp(wantX, minX, view.X - keep) - drag.abs.X)
+                    offY = drag.pos.Y.Offset + (math.clamp(wantY, 0, maxY) - drag.abs.Y)
+                end
+                win.Position = UDim2.new(drag.pos.X.Scale, offX, drag.pos.Y.Scale, offY)
             end
         end
         if sizing then
             local point
             if sizing.input.UserInputType == Enum.UserInputType.Touch then
-                if input == sizing.input then point = Vector2.new(input.Position.X, input.Position.Y) end
+                if input == sizing.input then point = pointerPosition(input) end
             elseif input.UserInputType == Enum.UserInputType.MouseMovement then
-                point = UserInputService:GetMouseLocation()
+                point = pointerPosition(input)
             end
             if point then
                 local delta = point - sizing.start
